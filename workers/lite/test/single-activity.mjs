@@ -11,7 +11,7 @@ import { flushV2, buildV2Payload } from '../src/single-activity.js';
 const directory = await mkdtemp(join(tmpdir(), 'ammo-v2-sqlite-'));
 after(() => rm(directory, { recursive: true, force: true }));
 await writeFile(join(directory, 'package.json'), '{"type":"module"}');
-for (const name of ['worker', 'external-mcp', 'share']) {
+for (const name of ['worker', 'external-mcp', 'share', 'quota-presentation']) {
     let source = await readFile(new URL(`../src/${name}.ts`, import.meta.url), 'utf8');
     for (const dependency of ['push-dispatch', 'single-activity'])
         source = source.replace(`"./${dependency}.js"`, JSON.stringify(new URL(`../src/${dependency}.js`, import.meta.url).href));
