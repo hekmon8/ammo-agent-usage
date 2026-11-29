@@ -151,6 +151,15 @@ public extension QuotaWindow {
             if key == "core-monthly" { return "Core · \(L("quota.period.monthly"))" }
             if key == "compute" { return L("quota.label.managedComputers") }
         }
+        if providerId == "opencodego" && key == "tertiary" { return L("quota.period.monthly") }
+        if providerId == "copilot" || providerId == "github-copilot" {
+            let name: String? = switch key {
+            case "primary": L("quota.label.premiumRequests")
+            case "secondary": L("quota.label.chatQuota")
+            default: nil
+            }
+            if let name { return period.map { "\(name) · \($0)" } ?? name }
+        }
         if providerId == "amp" {
             // Amp's API folds free credit into its headline balance; the
             // reader splits them, so name the purchased part precisely.

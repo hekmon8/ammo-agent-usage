@@ -1,4 +1,5 @@
 import { bearer, hasOnly, isRecord, json, problem, readJson, sha256, stringField, type Device, type Env } from "./worker.js";
+import { quotaPresentationKeys, validQuotaPresentation } from "./quota-presentation.js";
 
 const id = /^[A-Za-z0-9_-]{1,80}$/;
 const hash = /^[a-f0-9]{64}$/;
@@ -23,8 +24,10 @@ function shareState(share: Share): string { return share.state === "pending" && 
 function writerFields(share: Share) {
   return { shareId: share.share_id, connectionId: share.connection_id, providerId: share.provider_id, accountId: share.account_id, label: share.label, state: shareState(share), recipientName: share.recipient_name, claimId: share.claim_id, verificationCode: share.verification_code, expiresAt: share.expires_at };
 }
+const requiredWindowKeys = ["quotaKey", "unit", "currency", "availability", "remainingBps", "amount", "limit", "quality", "fetchOutcome", "observedAt", "staleAt", "resetsAt"];
+const windowKeys = [...requiredWindowKeys, ...quotaPresentationKeys];
 function windowValid(value: unknown): boolean {
-  if (!isRecord(value) || !hasOnly(value, ["quotaKey", "unit", "currency", "availability", "remainingBps", "amount", "limit", "quality", "fetchOutcome", "observedAt", "staleAt", "resetsAt"]) || Object.keys(value).length !== 12) return false;
+  if (!isRecord(value) || !hasOnly(value, windowKeys) || !requiredWindowKeys.every(key => key in value) || !validQuotaPresentation(value)) return false;
   if (!stringField(value.quotaKey, 80, id) || !["percent", "tokens", "requests", "credits", "money"].includes(value.unit as string) || !(value.currency === null || (typeof value.currency === "string" && /^[A-Z]{3}$/.test(value.currency)))) return false;
   if (!["available", "unavailable", "unlimited"].includes(value.availability as string) || !(value.remainingBps === null || (Number.isInteger(value.remainingBps) && (value.remainingBps as number) >= 0 && (value.remainingBps as number) <= 10_000))) return false;
   if (![value.amount, value.limit].every((number) => number === null || (typeof number === "string" && number.length <= 48 && decimal.test(number)))) return false;

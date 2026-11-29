@@ -93,6 +93,31 @@ final class ICloudAndMCPTests: XCTestCase {
         }
         XCTAssertNil(object["sourceDeviceId"])
     }
+    func testRemoteProjectionNamesQuotasByPeriodAndPool() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func window(_ provider: String, _ key: String, _ duration: Int?, _ account: String = "work") -> QuotaWindow {
+            .reported(id: "\(provider)-\(account)-\(key)", providerID: provider, accountID: account, alias: "Account", key: key,
+                      remainingBps: 5_000, observedAt: now, staleAt: now.addingTimeInterval(600),
+                      duration: duration, resetsAt: nil, source: .localRPC)
+        }
+        let cases = [window("codex", "primary", 604_800), window("codex", "primary", 18_000, "personal"),
+                     window("factory", "primary", 18_000), window("factory", "core-5h", 18_000),
+                     window("factory", "tertiary", nil), window("factory", "core-monthly", nil),
+                     window("claude", "secondary", 604_800), window("claude", "primary", nil),
+                     window("opencodego", "tertiary", 2_592_000), window("copilot", "primary", nil),
+                     window("copilot", "secondary", nil)]
+        let snapshot = try Snapshot.make(windows: cases, deviceID: "mac", epoch: "epoch", sequence: 1, capturedAt: now)
+        let data = try RemoteMCPProjection.encode(snapshot, sourceEpoch: "server-epoch")
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let windows = try XCTUnwrap(object["windows"] as? [[String: Any]])
+        XCTAssertEqual(windows.map { $0["displayName"] as? String }, [
+            "周限额", "5小时限额", "标准 · 5小时限额", "Core · 5小时限额", "标准 · 月度限额",
+            "Core · 月度限额", "周限额", "额度", "月度限额", "高级请求", "聊天额度"
+        ])
+        XCTAssertEqual(windows.map { $0["durationSeconds"] as? Int }, cases.map(\.window.durationSeconds))
+        XCTAssertTrue(windows[4]["durationSeconds"] is NSNull)
+        XCTAssertEqual(windows[0]["quotaKey"] as? String, windows[1]["quotaKey"] as? String)
+    }
     func testRemoteProjectionGroupsWindowsOfOneAccountWithAnOpaqueTag() throws {
         let now = QuotaRules.date("2026-11-25T10:00:00Z")!
         func window(_ id: String, _ account: String, _ key: String) -> QuotaWindow {

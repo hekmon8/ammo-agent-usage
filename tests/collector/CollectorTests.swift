@@ -81,8 +81,11 @@ final class CollectorTests: XCTestCase {
         XCTAssertEqual(payload["sequence"] as? Int64, published.sourceSequence)
         let window = try XCTUnwrap((payload["windows"] as? [[String: Any]])?.first)
         XCTAssertEqual(Set(window.keys), ["id", "providerId", "account", "accountAlias", "unit", "currency", "quotaKey", "availability",
-            "remainingBps", "amount", "limit", "quality", "fetchOutcome", "observedAt", "staleAt", "resetsAt"])
+            "remainingBps", "amount", "limit", "quality", "fetchOutcome", "observedAt", "staleAt", "resetsAt",
+            "displayName", "durationSeconds"])
         XCTAssertNotEqual(window["id"] as? String, retained.id)
+        XCTAssertEqual(window["displayName"] as? String, before.shortDisplayName)
+        XCTAssertEqual(window["durationSeconds"] as? Int, before.window.durationSeconds)
         XCTAssertEqual(window["accountAlias"] as? String, retained.accountAlias) // The user's own label is shared; identifiers are not.
         XCTAssertNil(window["accountId"])
         XCTAssertEqual(window["fetchOutcome"] as? String, "error")

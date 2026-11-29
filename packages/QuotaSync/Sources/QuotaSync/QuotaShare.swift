@@ -96,10 +96,13 @@ public struct ShareWindow: Codable, Sendable {
     public let amount, limit: String?
     public let quality, fetchOutcome: String
     public let observedAt, staleAt, resetsAt: String?
+    public let displayName: String?
+    public let durationSeconds: Int?
 
     public init(quotaKey: String, unit: String, currency: String?, availability: String,
                 remainingBps: Int?, amount: String?, limit: String?, quality: String,
-                fetchOutcome: String, observedAt: String?, staleAt: String?, resetsAt: String?) {
+                fetchOutcome: String, observedAt: String?, staleAt: String?, resetsAt: String?,
+                displayName: String? = nil, durationSeconds: Int? = nil) {
         self.quotaKey = quotaKey
         self.unit = unit
         self.currency = currency
@@ -112,6 +115,8 @@ public struct ShareWindow: Codable, Sendable {
         self.observedAt = observedAt
         self.staleAt = staleAt
         self.resetsAt = resetsAt
+        self.displayName = displayName
+        self.durationSeconds = durationSeconds
     }
 
     /// Call only after selecting the exact providerId AND accountId on the writer.
@@ -120,7 +125,8 @@ public struct ShareWindow: Codable, Sendable {
                   availability: window.availability.rawValue, remainingBps: window.remainingBps,
                   amount: window.amount, limit: window.limit, quality: window.quality.rawValue,
                   fetchOutcome: window.fetchOutcome.rawValue, observedAt: window.observedAt,
-                  staleAt: window.staleAt, resetsAt: window.window.resetsAt)
+                  staleAt: window.staleAt, resetsAt: window.window.resetsAt,
+                  displayName: window.shortDisplayName, durationSeconds: window.window.durationSeconds)
     }
 
     // Required nullable fields on the projection wire must be explicit JSON nulls.
@@ -138,6 +144,8 @@ public struct ShareWindow: Codable, Sendable {
         try values.encode(observedAt, forKey: .observedAt)
         try values.encode(staleAt, forKey: .staleAt)
         try values.encode(resetsAt, forKey: .resetsAt)
+        try values.encodeIfPresent(displayName, forKey: .displayName)
+        try values.encodeIfPresent(durationSeconds, forKey: .durationSeconds)
     }
 }
 

@@ -18,7 +18,8 @@ public enum RemoteMCPProjection {
              "remainingBps": w.remainingBps as Any? ?? NSNull(), "amount": w.amount as Any? ?? NSNull(),
              "limit": w.limit as Any? ?? NSNull(), "quality": w.quality.rawValue,
              "fetchOutcome": w.fetchOutcome.rawValue, "observedAt": w.observedAt as Any? ?? NSNull(),
-             "staleAt": w.staleAt as Any? ?? NSNull(), "resetsAt": w.window.resetsAt as Any? ?? NSNull()]
+             "staleAt": w.staleAt as Any? ?? NSNull(), "resetsAt": w.window.resetsAt as Any? ?? NSNull(),
+             "displayName": w.shortDisplayName, "durationSeconds": w.window.durationSeconds as Any? ?? NSNull()]
         }
         return try JSONSerialization.data(withJSONObject: ["sequence": snapshot.sourceSequence,
             "sourceEpoch": sourceEpoch, "capturedAt": snapshot.capturedAt, "windows": windows], options: [.sortedKeys])

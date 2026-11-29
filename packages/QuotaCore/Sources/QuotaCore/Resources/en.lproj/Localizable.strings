@@ -465,6 +465,7 @@
 "quota.label.mcpQuota" = "MCP quota";
 "quota.label.monthlyCreditLimit" = "Monthly Credit balance";
 "quota.label.premiumRequests" = "Premium requests";
+"quota.label.chatQuota" = "Chat quota";
 "quota.label.quota" = "Quota";
 "quota.label.remainingResets" = "Remaining resets";
 "quota.label.remainingWeekResets" = "Remaining weekly resets";
