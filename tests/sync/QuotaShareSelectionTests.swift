@@ -38,4 +38,23 @@ final class QuotaShareSelectionTests: XCTestCase {
         XCTAssertFalse(wire.contains("Private"))
         XCTAssertFalse(wire.contains("999"))
     }
+
+    func testShareWindowCarriesPresentationAndReadsOlderPayloads() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let window = QuotaWindow.reported(id: "internal", providerID: "codex", accountID: "account", alias: "Private",
+                                         key: "primary", remainingBps: 5000, observedAt: now, staleAt: now.addingTimeInterval(600),
+                                         duration: 604_800, resetsAt: nil, source: .localRPC)
+        let data = try JSONEncoder().encode(ShareWindow(window))
+        let decoded = try JSONDecoder().decode(ShareWindow.self, from: data)
+        XCTAssertEqual(decoded.displayName, window.shortDisplayName)
+        XCTAssertEqual(decoded.durationSeconds, 604_800)
+
+        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        legacy.removeValue(forKey: "displayName")
+        legacy.removeValue(forKey: "durationSeconds")
+        let older = try JSONDecoder().decode(ShareWindow.self, from: JSONSerialization.data(withJSONObject: legacy))
+        XCTAssertEqual(older.quotaKey, "primary")
+        XCTAssertNil(older.displayName)
+        XCTAssertNil(older.durationSeconds)
+    }
 }

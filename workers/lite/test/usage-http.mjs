@@ -102,7 +102,7 @@ async function sqliteWorker(state) {
     catch (error) { db.exec("ROLLBACK"); throw error; }
   } };
   await writeFile(join(state, "package.json"), '{"type":"module"}');
-  for (const name of ["worker", "external-mcp", "share"]) {
+  for (const name of ["worker", "external-mcp", "share", "quota-presentation"]) {
     const source = (await readFile(new URL(`../src/${name}.ts`, import.meta.url), "utf8"))
       .replace('"./push-dispatch.js"', JSON.stringify(new URL("../src/push-dispatch.js", import.meta.url).href)).replace('"./single-activity.js"', JSON.stringify(new URL("../src/single-activity.js", import.meta.url).href));
     await writeFile(join(state, `${name}.js`), ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 } }).outputText);

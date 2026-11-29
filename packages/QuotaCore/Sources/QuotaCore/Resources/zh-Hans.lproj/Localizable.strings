@@ -465,6 +465,7 @@
 "quota.label.mcpQuota" = "MCP 额度";
 "quota.label.monthlyCreditLimit" = "月度 Credit 余量";
 "quota.label.premiumRequests" = "高级请求";
+"quota.label.chatQuota" = "聊天额度";
 "quota.label.quota" = "额度";
 "quota.label.remainingResets" = "可用重置次数";
 "quota.label.remainingWeekResets" = "可用周重置次数";

@@ -1,4 +1,5 @@
 import { type Env, type Device, json, problem, readJson, sha256, bearer, isRecord, hasOnly, stringField } from "./worker.js";
+import { quotaPresentationKeys, validQuotaPresentation } from "./quota-presentation.js";
 
 const timestamp = (v: unknown): v is string => typeof v === "string" && Number.isFinite(Date.parse(v));
 const id = /^[A-Za-z0-9_-]{1,80}$/;
@@ -14,9 +15,8 @@ type Observation = { capturedAt: string; windows: QuotaWindow[] };
 function validShareRef(value: unknown): value is ShareRef {
   return isRecord(value) && hasOnly(value, ["shareId", "viewerTokenHash"]) && stringField(value.shareId, 80, id) && stringField(value.viewerTokenHash, 64, hash);
 }
-const keys = ["id", "providerId", "account", "accountAlias", "unit", "currency", "quotaKey", "availability", "remainingBps", "amount", "limit", "quality", "fetchOutcome", "observedAt", "staleAt", "resetsAt"];
-// `account` (opaque group tag) and `accountAlias` (the user's own label) are optional so projections from clients that predate them stay valid.
-const requiredKeys = keys.filter(key => key !== "account" && key !== "accountAlias");
+const requiredKeys = ["id", "providerId", "unit", "currency", "quotaKey", "availability", "remainingBps", "amount", "limit", "quality", "fetchOutcome", "observedAt", "staleAt", "resetsAt"];
+const keys = [...requiredKeys, "account", "accountAlias", ...quotaPresentationKeys];
 const accountAlias = /^[^\u0000-\u001f\u007f]{1,48}$/u;
 function canonicalSnapshot(value: Record<string, unknown>): string {
   const windows = value.windows as Record<string, unknown>[];
@@ -25,7 +25,7 @@ function canonicalSnapshot(value: Record<string, unknown>): string {
 }
 export function validMCPWindow(v: unknown): boolean {
   if (!isRecord(v) || !hasOnly(v, keys) || !requiredKeys.every(key => key in v)) return false;
-  return stringField(v.id, 80, id) && stringField(v.providerId, 80, id)
+  return validQuotaPresentation(v) && stringField(v.id, 80, id) && stringField(v.providerId, 80, id)
     && (v.account === undefined || v.account === null || stringField(v.account, 64, hash))
     && (v.accountAlias === undefined || v.accountAlias === null || stringField(v.accountAlias, 48, accountAlias))
     && stringField(v.quotaKey, 80, /^[A-Za-z0-9_.-]+$/)
@@ -126,13 +126,13 @@ export async function handleMCP(request: Request, env: Env): Promise<Response> {
   if (body.method === "initialize") {
     if (!isRecord(body.params) || typeof body.params.protocolVersion !== "string" || !isRecord(body.params.capabilities) || !isRecord(body.params.clientInfo) || !stringField(body.params.clientInfo.name, 128) || !stringField(body.params.clientInfo.version, 64)) return rpcError(-32602, "Invalid initialize params");
     const requested = body.params.protocolVersion;
-    return result({ protocolVersion: ["2025-03-26", "2025-06-18", "2025-11-25"].includes(requested) ? requested : "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "quota-island-http", version: "1.0.0" }, instructions: "Read-only shared quotas with the user's own account labels (accountAlias). No credentials or history. Several accounts of one provider share providerId; group their windows by the account tag. Respect stale and unavailable states; never total percentages across providers." });
+    return result({ protocolVersion: ["2025-03-26", "2025-06-18", "2025-11-25"].includes(requested) ? requested : "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "quota-island-http", version: "1.0.0" }, instructions: "Read-only shared quotas with the user's own account labels (accountAlias). No credentials or history. Several accounts of one provider share providerId; group their windows by the account tag. Show displayName, not quotaKey, as the user-facing label. If displayName is missing, format durationSeconds when known; never infer a period from key order or the reset time. Respect stale and unavailable states; never total percentages across providers." });
   }
   if (body.method === "ping") return result({});
   const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
   if (body.method === "tools/list") return result({ tools: [
-    { name: "quota_list", description: "Latest shared quota windows; several accounts of one provider share providerId, carry the user's label accountAlias and are grouped by the account tag. Inspect stale/unavailable states.", inputSchema: { type: "object", properties: { account: { type: "string", pattern: "^[a-f0-9]{64}$" } }, additionalProperties: false }, annotations },
-    { name: "quota_get", description: "Read one shared quota window.", inputSchema: { type: "object", properties: { windowId: { type: "string" } }, required: ["windowId"], additionalProperties: false }, annotations },
+    { name: "quota_list", description: "Latest shared quota windows; several accounts of one provider share providerId, carry the user's label accountAlias and are grouped by the account tag. Use displayName for window labels and durationSeconds when known for period logic. Inspect stale/unavailable states.", inputSchema: { type: "object", properties: { account: { type: "string", pattern: "^[a-f0-9]{64}$" } }, additionalProperties: false }, annotations },
+    { name: "quota_get", description: "Read one shared quota window with its displayName and durationSeconds when known.", inputSchema: { type: "object", properties: { windowId: { type: "string" } }, required: ["windowId"], additionalProperties: false }, annotations },
     { name: "quota_health", description: "Whether a shared observation is available.", inputSchema: { type: "object", properties: {}, additionalProperties: false }, annotations }
   ] });
   if (body.method !== "tools/call") return rpcError(-32601, "Method not found");
@@ -180,8 +180,8 @@ export async function handleMCP(request: Request, env: Env): Promise<Response> {
     const reset = Date.parse(w.resetsAt as string);
     const timeStale = !w.staleAt || Date.parse(w.staleAt as string) <= now || !w.observedAt || observed > now + 120000;
     allTimeStale &&= timeStale;
-    return { ...w, stale: timeStale || w.fetchOutcome !== "ok" || w.availability === "unavailable"
-      || (reset <= now && observed < reset) };
+    return { ...w, displayName: w.displayName ?? null, durationSeconds: w.durationSeconds ?? null,
+      stale: timeStale || w.fetchOutcome !== "ok" || w.availability === "unavailable" || (reset <= now && observed < reset) };
   });
   if (body.params.name === "quota_health") {
     // Existing clients use `stale` for timestamp health, not quota eligibility.

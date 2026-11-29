@@ -42,6 +42,11 @@ export async function verifyExternalMCP(base, writer, otherWriter, viewerHash, f
   assert.equal((await upload({ ...projection, sequence: 9 })).status, 409);
   assert.equal((await upload({ ...projection, windows: [{ ...window, accountAlias: 'x'.repeat(49) }] })).status, 400);
   assert.equal((await upload({ ...projection, windows: [{ ...window, accountAlias: 'bad\u0001label' }] })).status, 400);
+  for (const metadata of [{ displayName: 'x'.repeat(161) }, { displayName: 'bad\u0001label' },
+    { displayName: '  ' }, { durationSeconds: 0 }, { durationSeconds: 1.5 },
+    { durationSeconds: 31_622_401 }, { durationSeconds: '18000' }]) {
+    assert.equal((await upload({ ...projection, windows: [{ ...window, ...metadata }] })).status, 400);
+  }
   assert.equal((await upload({ ...projection, sourceEpoch: 'wrong-epoch' })).status, 400);
   assert.equal((await upload(projection, { ...writerHeaders, authorization: `Bearer ${otherWriter.deviceToken}` })).status, 400);
   const money = { ...window, unit: 'money', currency: 'USD', remainingBps: null, amount: '123456789012345678901.123456789012' };
@@ -79,7 +84,8 @@ export async function verifyExternalMCP(base, writer, otherWriter, viewerHash, f
   assert.equal((await setRefs([ref])).status, 200);
   assert.equal((await tool('quota_health')).windowCount, 1); // Approved but no projection.
   const { id, providerId, ...receivedWindow } = window;
-  const publish = (remainingBps) => write(`/v1/shares/${ref.shareId}/projection`, 'PUT', { capturedAt: new Date().toISOString(), windows: [{ ...receivedWindow, remainingBps }, { ...receivedWindow, remainingBps: 4050, fetchOutcome: 'error' }] }, otherWriter.deviceToken);
+  const publish = (remainingBps, metadata = { displayName: 'Gemini · 5小时限额', durationSeconds: 18000 }) => write(`/v1/shares/${ref.shareId}/projection`, 'PUT', { capturedAt: new Date().toISOString(), windows: [{ ...receivedWindow, remainingBps, ...metadata }, { ...receivedWindow, remainingBps: 4050, fetchOutcome: 'error' }] }, otherWriter.deviceToken);
+  assert.equal((await publish(5200, { durationSeconds: -1 })).status, 400);
   assert.equal((await publish(5200)).status, 200);
   assert.equal((await setRefs([{ ...ref, viewerTokenHash: '0'.repeat(64) }, { ...ref, shareId: 'bogus-reference' }])).status, 200);
   assert.equal((await tool('quota_health')).windowCount, 1);
@@ -99,6 +105,8 @@ export async function verifyExternalMCP(base, writer, otherWriter, viewerHash, f
   assert.equal(merged.windows[0].account, null); // Projection from a client without account tags.
   assert.equal(merged.windows[0].accountAlias, null);
   assert.equal(merged.windows[0].amount, money.amount);
+  assert.deepEqual(merged.windows.map(w => [w.displayName, w.durationSeconds]),
+    [[null, null], ['Gemini · 5小时限额', 18000], [null, null]]);
   assert.match(merged.windows[1].account, /^[a-f0-9]{64}$/); // One share is one account.
   assert.equal(merged.windows[1].account, merged.windows[2].account);
   assert.notEqual(merged.windows[1].account, merged.windows[0].account);
@@ -110,7 +118,10 @@ export async function verifyExternalMCP(base, writer, otherWriter, viewerHash, f
   assert.deepEqual(merged.windows.map(w => w.stale), [false, false, true]);
   assert.equal(merged.windows[2].remainingBps, 4050);
   assert.equal((await tool('quota_health')).freshWindowCount, 2);
-  assert.equal((await tool('quota_get', { windowId: receivedId })).remainingBps, 5200);
+  const received = await tool('quota_get', { windowId: receivedId });
+  assert.equal(received.remainingBps, 5200);
+  assert.equal(received.displayName, 'Gemini · 5小时限额');
+  assert.equal(received.durationSeconds, 18000);
   assert.equal((await publish(4800)).status, 200);
   assert.equal((await tool('quota_get', { windowId: receivedId })).remainingBps, 4800);
   assert.equal((await setRefs([])).status, 200);
@@ -140,18 +151,27 @@ export async function verifyExternalMCP(base, writer, otherWriter, viewerHash, f
   const [accountA, accountB] = ['a'.repeat(64), 'b'.repeat(64)];
   assert.equal((await upload({ ...projection, sequence: 12, windows: [{ ...money, account: 'not-a-digest' }] })).status, 400);
   const twoAccounts = [
-    { ...window, id: 'a-primary', account: accountA, accountAlias: 'Work' },
-    { ...window, id: 'a-secondary', quotaKey: 'secondary', account: accountA, accountAlias: 'Work' },
-    { ...window, id: 'b-primary', account: accountB, accountAlias: 'Personal' },
+    { ...window, id: 'a-primary', account: accountA, accountAlias: 'Work', displayName: '5小时限额', durationSeconds: 18000 },
+    { ...window, id: 'a-secondary', quotaKey: 'secondary', account: accountA, accountAlias: 'Work', displayName: '周限额', durationSeconds: 604800 },
+    { ...window, id: 'b-primary', account: accountB, accountAlias: 'Personal', displayName: '周限额', durationSeconds: 604800 },
+    { ...window, id: 'factory-monthly', providerId: 'factory', quotaKey: 'tertiary', displayName: '标准 · 月度限额', durationSeconds: null },
   ];
-  assert.equal((await upload({ ...projection, sequence: 12, windows: twoAccounts })).status, 200);
+  const namedProjection = { ...projection, sequence: 12, windows: twoAccounts };
+  assert.equal((await upload(namedProjection)).status, 200);
+  assert.equal((await upload(namedProjection)).status, 200);
+  assert.equal((await upload({ ...namedProjection, windows: twoAccounts.map(w => ({ ...w, displayName: 'changed' })) })).status, 409);
   // This fresh grant belongs to the original token, not the rotated one `tool` still holds.
   const read = async (name, args = {}) => (await rpc('tools/call', { name, arguments: args })).body;
   const grouped = JSON.parse((await read('quota_list')).result.content[0].text);
-  assert.deepEqual(grouped.windows.map(w => [w.id, w.account, w.accountAlias]), [['a-primary', accountA, 'Work'], ['a-secondary', accountA, 'Work'], ['b-primary', accountB, 'Personal']]);
+  assert.deepEqual(grouped.windows.map(w => [w.id, w.account, w.accountAlias]), [['a-primary', accountA, 'Work'], ['a-secondary', accountA, 'Work'], ['b-primary', accountB, 'Personal'], ['factory-monthly', null, null]]);
+  assert.deepEqual(grouped.windows.map(w => [w.displayName, w.durationSeconds]),
+    [['5小时限额', 18000], ['周限额', 604800], ['周限额', 604800], ['标准 · 月度限额', null]]);
   assert.deepEqual(JSON.parse((await read('quota_list', { account: accountB })).result.content[0].text).windows.map(w => w.id), ['b-primary']);
   assert.deepEqual(JSON.parse((await read('quota_list', { account: 'f'.repeat(64) })).result.content[0].text).windows, []);
-  assert.equal(JSON.parse((await read('quota_get', { windowId: 'a-secondary' })).result.content[0].text).accountAlias, 'Work');
+  const named = JSON.parse((await read('quota_get', { windowId: 'a-secondary' })).result.content[0].text);
+  assert.equal(named.accountAlias, 'Work');
+  assert.equal(named.displayName, '周限额');
+  assert.equal(named.durationSeconds, 604800);
   assert.equal((await read('quota_list', { account: 'short' })).error.code, -32602);
   assert.equal((await read('quota_list', { account: accountA, extra: 1 })).error.code, -32602);
   const stale = { ...window, observedAt: new Date(Date.now() - 120000).toISOString(), staleAt: new Date(Date.now() - 60000).toISOString() };
@@ -176,7 +196,7 @@ export async function verifyExternalMCP(base, writer, otherWriter, viewerHash, f
   const eligibility = await tool('quota_list');
   assert.deepEqual(eligibility.windows.map(w => w.stale), [...nonCurrent.map(() => true), false]);
   assert.equal((await tool('quota_health')).freshWindowCount, 1);
-  assert.deepEqual(await tool('quota_get', { windowId: 'error' }), { ...nonCurrent[0], account: null, accountAlias: null, source: 'local', stale: true });
+  assert.deepEqual(await tool('quota_get', { windowId: 'error' }), { ...nonCurrent[0], account: null, accountAlias: null, source: 'local', displayName: null, durationSeconds: null, stale: true });
   // Revocation removes data and cannot be undone by a delayed uploader.
   assert.equal((await fetch(`${base}/v1/mcp-access`, { method: 'DELETE', headers: writerHeaders })).status, 200);
   assert.equal((await rpc('tools/list')).response.status, 401);

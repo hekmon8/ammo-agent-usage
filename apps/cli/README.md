@@ -26,6 +26,8 @@ accounts were carried (`codex-primary`) still resolve for `quota get` and
 `quota_history` while they match exactly one window, otherwise the call fails
 with exit code 2 and an ambiguous-id message. Remote MCP windows carry an opaque
 `account` tag plus the label `accountAlias` instead of these local fields.
+Use the remote `displayName` for the human-readable quota label and
+`durationSeconds` for known periods, not the ordinal `quotaKey`.
 
 `refresh` requests the running Mac collector through local IPC. Global options
 include `--data-dir <directory>` and `--require-fresh`. Exit codes distinguish

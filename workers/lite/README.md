@@ -127,8 +127,20 @@ share) so `quota_list` consumers can group them, plus `accountAlias`, the label 
 user gave the account (up to 48 characters; the share label for received
 windows). Both keys are optional, so projections from clients that predate them
 stay valid and read back as `null`; `quota_list` accepts `{account}` to filter.
-Deploy this Worker revision before a Mac build that sends them: older Workers
-reject the extra keys with `400 invalid_projection`.
+
+For window labels, render `displayName` as plain text instead of translating
+`quotaKey`. It uses the publishing Mac's app language, e.g. `5小时限额`, `周限额`,
+`标准 · 月度限额` or `Core · 月度限额`. Use `durationSeconds` for duration-based
+logic or localization when it is known (18,000 for five hours; 604,800 for a
+week). A calendar month need not have a fixed duration, so it can have a
+monthly `displayName` and `durationSeconds: null`. Older projections return
+`null` for both fields until refreshed. If neither is known, use a neutral
+quota label; do not infer a period from `primary`/`secondary`/`tertiary` or
+`resetsAt`. The original `quotaKey` and window ID are unchanged.
+
+Deploy this Worker revision before a Mac build that sends the new fields; older
+Workers reject them. Refresh on that Mac to publish new labels. Received shares
+get these fields when the sender refreshes with an updated Mac.
 
 For `quota_list` and `quota_get`, a window is marked `stale` if its timestamps
 are not current, its fetch did not succeed, it is unavailable, or its last

@@ -12,7 +12,7 @@ import ts from "typescript";
 const modules = await mkdtemp(join(tmpdir(), "qi-worker-modules-"));
 after(() => rm(modules, { recursive: true, force: true }));
 await writeFile(join(modules, "package.json"), JSON.stringify({ type: "module" }));
-for (const name of ["worker", "external-mcp", "share"]) {
+for (const name of ["worker", "external-mcp", "share", "quota-presentation"]) {
   const source = (await readFile(new URL(`../src/${name}.ts`, import.meta.url), "utf8"))
     .replace('"./push-dispatch.js"', JSON.stringify(new URL("../src/push-dispatch.js", import.meta.url).href)).replace('"./single-activity.js"', JSON.stringify(new URL("../src/single-activity.js", import.meta.url).href));
   const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 } }).outputText;
