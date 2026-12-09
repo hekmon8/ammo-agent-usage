@@ -690,6 +690,7 @@
 "mac.share.title" = "额度分享";
 "mac.share.manage" = "管理分享";
 "mac.share.receivedTitle" = "别人分享给我";
+"mac.share.readOnly" = "只读";
 "mac.share.receive" = "接受邀请";
 "mac.share.linkPlaceholder" = "粘贴额度分享链接";
 "mac.share.recipientName" = "你的设备名称";
