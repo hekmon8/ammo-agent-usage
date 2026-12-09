@@ -690,6 +690,7 @@
 "mac.share.title" = "Quota sharing";
 "mac.share.manage" = "Manage sharing";
 "mac.share.receivedTitle" = "Shared with me";
+"mac.share.readOnly" = "Read only";
 "mac.share.receive" = "Accept invite";
 "mac.share.linkPlaceholder" = "Paste a quota-sharing link";
 "mac.share.recipientName" = "Your device name";

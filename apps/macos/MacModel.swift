@@ -2119,6 +2119,14 @@ final class MacModel: ObservableObject {
         }
     }
 
+    var dashboardShares: [(id: String, projection: ShareProjection)] {
+        receivedGrants.compactMap { grant in
+            let id = receivedKey(endpoint: grant.endpoint, shareID: grant.shareId)
+            guard let projection = receivedProjections[id], !projection.windows.isEmpty else { return nil }
+            return (id, projection)
+        }
+    }
+
     func receivedProjection(for grant: ShareGrant) -> ShareProjection? {
         receivedProjections[receivedKey(endpoint: grant.endpoint, shareID: grant.shareId)]
     }

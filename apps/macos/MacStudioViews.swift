@@ -2,6 +2,75 @@ import AppKit
 import SwiftUI
 import QuotaCore
 import QuotaDesign
+import QuotaSync
+
+struct ReceivedQuotaRow {
+    let window: ShareWindow
+    let now: Date
+
+    var status: String? {
+        guard window.fetchOutcome == "ok",
+              let deadline = window.staleAt.flatMap(QuotaRules.date),
+              deadline > now else {
+            return L("phone.shares.stale")
+        }
+        return nil
+    }
+
+    var values: [String] {
+        if window.availability == "unlimited" { return [L("phone.shares.unlimited")] }
+        if window.availability == "unavailable" { return [L("island.state.unavailable")] }
+        var labels: [String] = []
+        if let remaining = window.remainingBps {
+            labels.append((Double(remaining) / 10_000).formatted(.percent.precision(.fractionLength(0...2))))
+        }
+        if let amount = window.amount {
+            labels.append(window.limit.map { L("phone.shares.amountLimit", amount, $0, window.currency ?? window.unit) }
+                          ?? L("phone.shares.amount", amount, window.currency ?? window.unit))
+        }
+        return labels
+    }
+}
+
+private struct ReceivedQuotaSection: View {
+    @Environment(\.colorScheme) private var scheme
+    let shares: [(id: String, projection: ShareProjection)]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(L("mac.share.receivedTitle")).studioType(.section)
+                Spacer()
+                Text(L("mac.share.readOnly")).studioType(.caption).foregroundStyle(PaperInk(scheme).muted)
+            }
+            ForEach(shares, id: \.id) { share in
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(share.projection.label).fontWeight(.semibold)
+                    ForEach(Array(share.projection.windows.enumerated()), id: \.offset) { _, window in
+                        let row = ReceivedQuotaRow(window: window, now: .now)
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(window.displayName ?? window.quotaKey)
+                            Spacer(minLength: 12)
+                            if let status = row.status {
+                                Text(status)
+                                    .studioType(.caption)
+                                    .foregroundStyle(PaperInk(scheme).warning)
+                            }
+                            ForEach(Array(row.values.enumerated()), id: \.offset) { _, value in
+                                Text(value)
+                            }
+                        }
+                        .monospacedDigit()
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .studioSurface(radius: 14)
+            }
+        }
+        .accessibilityIdentifier("dashboard-received-quota")
+    }
+}
 
 @MainActor
 final class MacIslandViewState: ObservableObject {
@@ -727,6 +796,8 @@ struct MacStudioDashboard: View {
 
     private func overviewWorkspace(_ values: [QuotaPresentation]) -> some View {
         let groups = QuotaAccountGroup.grouped(values)
+        let shares = fixture == nil ? model.dashboardShares : []
+        let canRefreshShares = fixture == nil && (!model.receivedClaims.isEmpty || !model.receivedGrants.isEmpty)
         let latestObservation = values.compactMap { $0.window.observedAt.flatMap(QuotaRules.date) }.max()
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -754,12 +825,14 @@ struct MacStudioDashboard: View {
                         }
                         if fixture == nil {
                             Button {
-                                model.refresh()
+                                if model.connected, model.collectionProgress == nil { model.refresh() }
+                                if canRefreshShares { Task { await model.refreshReceivedShares() } }
                             } label: {
                                 Label(L("island.action.refresh"), systemImage: "arrow.clockwise")
                             }
                             .buttonStyle(StudioRaisedButtonStyle())
-                            .disabled(!model.connected || model.collectionProgress != nil)
+                            .disabled((!model.connected || model.collectionProgress != nil)
+                                      && (!canRefreshShares || model.receivingBusy))
                         }
                     }
                 }
@@ -793,13 +866,19 @@ struct MacStudioDashboard: View {
                 }
 
                 if values.isEmpty {
-                    EmptyState()
-                        .frame(maxWidth: .infinity, minHeight: 330)
-                        .studioSurface(radius: 18)
+                    if shares.isEmpty {
+                        EmptyState()
+                            .frame(maxWidth: .infinity, minHeight: 330)
+                            .studioSurface(radius: 18)
+                    }
                 } else {
                     BillingOverview(values: values, monitor: model.billing, fixtureMode: fixture != nil) { value in
                         selectedWindowID = value.window.id; showsBillingInspector = true
                     }
+                }
+
+                if !shares.isEmpty {
+                    ReceivedQuotaSection(shares: shares)
                 }
 
                 if fixture == nil, !model.message.isEmpty {
