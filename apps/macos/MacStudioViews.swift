@@ -4,6 +4,34 @@ import QuotaCore
 import QuotaDesign
 import QuotaSync
 
+struct ReceivedQuotaRow {
+    let window: ShareWindow
+    let now: Date
+
+    var status: String? {
+        guard window.fetchOutcome == "ok",
+              let deadline = window.staleAt.flatMap(QuotaRules.date),
+              deadline > now else {
+            return L("phone.shares.stale")
+        }
+        return nil
+    }
+
+    var values: [String] {
+        if window.availability == "unlimited" { return [L("phone.shares.unlimited")] }
+        if window.availability == "unavailable" { return [L("island.state.unavailable")] }
+        var labels: [String] = []
+        if let remaining = window.remainingBps {
+            labels.append((Double(remaining) / 10_000).formatted(.percent.precision(.fractionLength(0...2))))
+        }
+        if let amount = window.amount {
+            labels.append(window.limit.map { L("phone.shares.amountLimit", amount, $0, window.currency ?? window.unit) }
+                          ?? L("phone.shares.amount", amount, window.currency ?? window.unit))
+        }
+        return labels
+    }
+}
+
 private struct ReceivedQuotaSection: View {
     @Environment(\.colorScheme) private var scheme
     let shares: [(id: String, projection: ShareProjection)]
@@ -19,26 +47,17 @@ private struct ReceivedQuotaSection: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(share.projection.label).fontWeight(.semibold)
                     ForEach(Array(share.projection.windows.enumerated()), id: \.offset) { _, window in
+                        let row = ReceivedQuotaRow(window: window, now: .now)
                         HStack(alignment: .firstTextBaseline) {
                             Text(window.displayName ?? window.quotaKey)
                             Spacer(minLength: 12)
-                            if window.fetchOutcome != "ok" || window.staleAt.flatMap(QuotaRules.date).map({ $0 <= .now }) == true {
-                                Text(L("phone.shares.stale"))
+                            if let status = row.status {
+                                Text(status)
                                     .studioType(.caption)
                                     .foregroundStyle(PaperInk(scheme).warning)
                             }
-                            if window.availability == "unlimited" {
-                                Text(L("phone.shares.unlimited"))
-                            } else if window.availability == "unavailable" {
-                                Text(L("island.state.unavailable"))
-                            } else {
-                                if let remaining = window.remainingBps {
-                                    Text((Double(remaining) / 10_000).formatted(.percent.precision(.fractionLength(0...2))))
-                                }
-                                if let amount = window.amount {
-                                    Text(window.limit.map { L("phone.shares.amountLimit", amount, $0, window.currency ?? window.unit) }
-                                         ?? L("phone.shares.amount", amount, window.currency ?? window.unit))
-                                }
+                            ForEach(Array(row.values.enumerated()), id: \.offset) { _, value in
+                                Text(value)
                             }
                         }
                         .monospacedDigit()
