@@ -742,27 +742,9 @@ private struct MacAccountSharesView: View {
             if !model.shareMessage.isEmpty {
                 Text(model.shareMessage.text).studioType(.caption).foregroundStyle(.secondary)
             }
-            if !model.shareInviteLink.isEmpty &&
-                (records.first(where: { $0.shareId == model.shareInvitationID })?.state == "pending" ||
-                 records.first(where: { $0.shareId == model.shareInvitationID }) == nil) {
-                HStack(alignment: .top, spacing: 14) {
-                    if let qr = pairingQRCode(model.shareInviteLink) {
-                        Image(nsImage: qr).interpolation(.none).resizable()
-                            .frame(width: 142, height: 142)
-                            .accessibilityLabel(L("mac.share.qrAccessibility"))
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        if let expiry = records.first(where: { $0.shareId == model.shareInvitationID })?.expiresAt {
-                            Text(L("mac.share.inviteExpires", expiry))
-                        } else {
-                            Text(L("mac.share.inviteDuration"))
-                        }
-                        Button(L("mac.share.copyLink")) {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(model.shareInviteLink, forType: .string)
-                        }
-                    }.font(.caption)
-                }
+            if let invite = model.shareInvitation,
+               (records.first(where: { $0.shareId == invite.id })?.state ?? "pending") == "pending" {
+                MacShareInviteView(link: invite.link, expiresAt: invite.expiresAt)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
@@ -816,6 +798,45 @@ private struct MacAccountSharesView: View {
         case "revoked": L("mac.share.state.revoked")
         default: state
         }
+    }
+}
+
+@MainActor
+struct MacShareInviteView: View {
+    let link: String
+    let expiresAt: Date
+    var now: () -> Date = { .now }
+    @Environment(\.locale) private var locale
+    @Environment(\.timeZone) private var timeZone
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            if let qr = pairingQRCode(link) {
+                Image(nsImage: qr).interpolation(.none).resizable()
+                    .frame(width: 142, height: 142)
+                    .accessibilityLabel(L("mac.share.qrAccessibility"))
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    Text(Self.expiryText(expiresAt: expiresAt, now: now(), locale: locale, timeZone: timeZone))
+                }
+                Button(L("mac.share.copyLink")) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(link, forType: .string)
+                }
+            }.font(.caption)
+        }
+    }
+
+    static func expiryText(expiresAt: Date, now: Date, locale: Locale, timeZone: TimeZone) -> String {
+        let remaining = expiresAt.timeIntervalSince(now)
+        guard remaining > 0 else { return L("mac.share.state.expired") }
+        // A positive fraction is still live; never use the rounded value to decide expiry.
+        let seconds = Int(remaining.rounded(.up))
+        let countdown = String(format: "%lld:%02lld", seconds / 60, seconds % 60)
+        let format = Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, timeZone: timeZone)
+        let deadline = expiresAt.formatted(format)
+        return L("mac.share.inviteExpires", deadline, countdown)
     }
 }
 

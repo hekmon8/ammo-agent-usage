@@ -195,7 +195,7 @@ public actor ShareWriter {
         guard transport.baseURL == credentials.endpoint else { throw SyncError.configuration }
     }
 
-    public func create(connectionId: String, providerId: String, accountId: String, label: String) async throws -> ShareInvitation {
+    public func create(connectionId: String, providerId: String, accountId: String, label: String) async throws -> (invitation: ShareInvitation, expiresAt: Date) {
         let secret = Base64URL.encode(SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) })
         // The Worker hashes the textual bearer token, exactly as pairing does.
         let hash = SHA256.hash(data: Data(secret.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -204,8 +204,10 @@ public actor ShareWriter {
         let (data, _) = try await transport.request(path: "/v1/shares", method: "POST", token: credentials.token,
                                                     body: JSONEncoder().encode(request))
         let response = try JSONDecoder().decode(CreateResponse.self, from: data)
-        guard SharePath.valid(response.shareId), !response.expiresAt.isEmpty else { throw TransportError.malformed }
-        return ShareInvitation(endpoint: credentials.endpoint, shareId: response.shareId, secret: secret)
+        guard SharePath.valid(response.shareId), let expiresAt = QuotaRules.date(response.expiresAt) else {
+            throw TransportError.malformed
+        }
+        return (ShareInvitation(endpoint: credentials.endpoint, shareId: response.shareId, secret: secret), expiresAt)
     }
 
     public func list() async throws -> [ShareRecord] {

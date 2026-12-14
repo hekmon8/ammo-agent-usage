@@ -479,8 +479,7 @@ final class MacModel: ObservableObject {
     @Published var rotationBusy = false
     private var invitation: PairingInvitation?
     @Published private(set) var shares: [ShareRecord] = []
-    @Published private(set) var shareInviteLink = ""
-    @Published private(set) var shareInvitationID: String?
+    @Published private(set) var shareInvitation: (link: String, id: String, expiresAt: Date)?
     @Published private(set) var shareBusy = false
     @Published var shareMessage = LocalizedStatus.empty
     private var shareWriter: ShareWriter?
@@ -1917,9 +1916,18 @@ final class MacModel: ObservableObject {
     }
     var canShare: Bool { cfSyncEnabled && shareWriter != nil && !connecting && !rotationPending && !rotationBusy && !cloudConnecting && !workerSwitchPending }
 
+    #if DEBUG
+    static func preview(shareWriter: ShareWriter, connection: ProviderConnectionRecord) -> MacModel {
+        let model = MacModel()
+        model.cfSyncEnabled = true
+        model.shareWriter = shareWriter
+        model.connectionConfiguration = .init(deviceID: "fixture", epoch: "fixture", connections: [connection])
+        return model
+    }
+    #endif
+
     func clearShareInvitation() {
-        shareInviteLink = ""
-        shareInvitationID = nil
+        shareInvitation = nil
     }
 
     func refreshShares() async {
@@ -1954,12 +1962,11 @@ final class MacModel: ObservableObject {
         defer { shareBusy = false }
         clearShareInvitation()
         do {
-            let invitation = try await shareWriter.create(
+            let (invitation, expiresAt) = try await shareWriter.create(
                 connectionId: connection.id, providerId: connection.providerID,
                 accountId: connection.accountID, label: connection.accountAlias)
             // Only the QR/link contains the one-time secret, never the projection.
-            shareInviteLink = try invitation.encodedURL().absoluteString
-            shareInvitationID = invitation.shareId
+            shareInvitation = (try invitation.encodedURL().absoluteString, invitation.shareId, expiresAt)
             shareMessage = LocalizedStatus("mac.share.inviteReady")
             do { shares = try await shareWriter.list() }
             catch { shareMessage = LocalizedStatus("mac.share.loadFailed") }
@@ -1992,7 +1999,7 @@ final class MacModel: ObservableObject {
         defer { shareBusy = false }
         do {
             try await shareWriter.revoke(shareId: share.shareId)
-            if shareInvitationID == share.shareId { clearShareInvitation() }
+            if shareInvitation?.id == share.shareId { clearShareInvitation() }
             shares = try await shareWriter.list()
             shareMessage = LocalizedStatus("mac.share.revoked")
         } catch { shareMessage = LocalizedStatus("mac.share.revokeFailed") }
@@ -2011,7 +2018,7 @@ final class MacModel: ObservableObject {
             $0.id == share.connectionId && $0.providerID == share.providerId && $0.accountID == share.accountId
         }) {
             try await shareWriter.revoke(shareId: share.shareId)
-            if shareInvitationID == share.shareId { clearShareInvitation() }
+            if shareInvitation?.id == share.shareId { clearShareInvitation() }
         }
         shares = try await shareWriter.list()
     }
