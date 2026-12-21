@@ -94,7 +94,7 @@ public enum RefreshClient {
 /// Owned by the same Mac lifecycle as CollectorLease. No listener is started by CLI/MCP.
 public actor RefreshServer {
     private var source: DispatchSourceRead?
-    private var cancelWaiter: CheckedContinuation<Void, Never>?
+    private var closedStream: AsyncStream<Void>?
     private var task: Task<Void, Never>?
     public init() {}
     public func start(directory: URL, handler: @escaping @Sendable (String?) async throws -> Void) throws {
@@ -115,16 +115,18 @@ public actor RefreshServer {
             close(fd); unlink(path); throw IPCError.unavailable
         }
         let (signals, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let (closed, closedContinuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let queue = DispatchQueue(label: "com.hekmon.ammo.refresh-ipc", qos: .utility)
         let readSource = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
         readSource.setEventHandler { continuation.yield(()) }
-        readSource.setCancelHandler { [weak self] in
+        readSource.setCancelHandler {
             close(fd)
             unlink(path)
             continuation.finish()
-            Task { await self?.finishSourceCancel() }
+            closedContinuation.finish()
         }
         self.source = readSource
+        self.closedStream = closed
         // Event-driven accept loop: zero idle polling wakeups and no cooperative
         // thread blocked in poll() between refresh requests.
         task = Task.detached {
@@ -155,20 +157,18 @@ public actor RefreshServer {
         }
         readSource.resume()
     }
-    private func finishSourceCancel() {
-        cancelWaiter?.resume()
-        cancelWaiter = nil
-    }
     public func stop() async {
         // Stop the accept task before closing fd so accept() cannot race close().
         task?.cancel()
         await task?.value
         task = nil
         guard let activeSource = source else { return }
+        let closed = closedStream
         source = nil
-        await withCheckedContinuation { continuation in
-            cancelWaiter = continuation
-            activeSource.cancel()
+        closedStream = nil
+        activeSource.cancel()
+        if let closed {
+            for await _ in closed {}
         }
     }
 }
