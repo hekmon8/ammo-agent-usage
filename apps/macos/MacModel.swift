@@ -1443,9 +1443,12 @@ final class MacModel: ObservableObject {
         tokenUsageLoop = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
-                if self.tokenUsageEnabled { await self.refreshTokenUsage() }
-                else if self.persistDisabledTokenUsage() { await self.uploadTokenUsage() } // Retry local save and sync without reading logs.
-                do { try await Task.sleep(for: .seconds(300)) } catch { return }
+                if !self.sleeping {
+                    if self.tokenUsageEnabled { await self.refreshTokenUsage() }
+                    else if self.persistDisabledTokenUsage() { await self.uploadTokenUsage() } // Retry local save and sync without reading logs.
+                }
+                let delay = ProcessInfo.processInfo.isLowPowerModeEnabled ? 900 : 300
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
             }
         }
     }

@@ -33,9 +33,43 @@ private final class NotchPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
 
+struct IslandMotionConditions: Equatable, Sendable {
+    var islandEnabled = true
+    var sleeping = false
+    var screensAsleep = false
+    var screenLocked = false
+    var resizing = false
+    var panelVisible = false
+    var panelOccluded = false
+    var lowPowerMode = false
+
+    var allowsAnimation: Bool {
+        islandEnabled
+            && !sleeping
+            && !screensAsleep
+            && !screenLocked
+            && !resizing
+            && panelVisible
+            && !panelOccluded
+            && !lowPowerMode
+    }
+}
+
 @MainActor
 private final class IslandHostingView: NSHostingView<MacStudioIslandRoot> {
     private var islandTrackingArea: NSTrackingArea?
+
+    required init(rootView: MacStudioIslandRoot) {
+        super.init(rootView: rootView)
+        // Panel geometry is managed exclusively by reposition(), so SwiftUI
+        // updates never need to invalidate AppKit window size constraints.
+        sizingOptions = []
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("IslandHostingView does not support coding")
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -107,6 +141,9 @@ final class IslandDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
     private var frameAnimation: IslandFrameAnimation?
     private var frameCompletionTask: Task<Void, Never>?
     private var sleeping = false
+    private var screensAsleep = false
+    private var screenLocked = false
+    private var panelOccluded = false
     private var resizing = false
     private var escapeMonitor: Any?
     private var pendingSmokeNotifications: Set<Notification.Name> = []
@@ -142,6 +179,10 @@ final class IslandDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
         NotificationCenter.default.addObserver(self, selector: #selector(powerChanged(_:)), name: .NSProcessInfoPowerStateDidChange, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(spaceOrSleepChanged(_:)), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(spaceOrSleepChanged(_:)), name: NSWorkspace.willSleepNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(displaySleepChanged(_:)), name: NSWorkspace.screensDidSleepNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(displaySleepChanged(_:)), name: NSWorkspace.screensDidWakeNotification, object: nil)
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(screenLockChanged(_:)), name: Notification.Name("com.apple.screenIsLocked"), object: nil)
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(screenLockChanged(_:)), name: Notification.Name("com.apple.screenIsUnlocked"), object: nil)
         escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard event.keyCode == 53,
                   let self,
@@ -404,9 +445,11 @@ final class IslandDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
         )
         p.contentView = IslandHostingView(rootView: root)
         panel = p
+        NotificationCenter.default.addObserver(self, selector: #selector(panelOcclusionChanged(_:)), name: NSWindow.didChangeOcclusionStateNotification, object: p)
         synchronizeOverviewSelection()
         reposition()
         p.orderFrontRegardless()
+        panelOccluded = false
         updateMotionAvailability()
     }
     @objc private func reposition() { reposition(animated: false) }
@@ -558,6 +601,31 @@ final class IslandDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
         updateMotionAvailability()
     }
     @objc private func showDiagnostics() { if !fixtureMode { model.showDiagnostics() } }
+    @objc nonisolated private func displaySleepChanged(_ notification: Notification) {
+        let name = notification.name
+        let asleep = name == NSWorkspace.screensDidSleepNotification
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.screensAsleep = asleep
+            self.updateMotionAvailability()
+            self.smokeNotificationHandled(name)
+        }
+    }
+    @objc nonisolated private func screenLockChanged(_ notification: Notification) {
+        let locked = notification.name == Notification.Name("com.apple.screenIsLocked")
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.screenLocked = locked
+            self.updateMotionAvailability()
+        }
+    }
+    @objc nonisolated private func panelOcclusionChanged(_ notification: Notification) {
+        Task { @MainActor [weak self] in
+            guard let self, let panel = self.panel else { return }
+            self.panelOccluded = !panel.occlusionState.contains(.visible)
+            self.updateMotionAvailability()
+        }
+    }
     @objc nonisolated private func powerChanged(_ notification: Notification) {
         let name = notification.name
         Task { @MainActor [weak self] in
@@ -568,11 +636,17 @@ final class IslandDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
         }
     }
     private func updateMotionAvailability() {
-        islandViewState.animationEnabled = islandEnabled
-            && !sleeping
-            && !resizing
-            && panel?.isVisible == true
-            && !ProcessInfo.processInfo.isLowPowerModeEnabled
+        let conditions = IslandMotionConditions(
+            islandEnabled: islandEnabled,
+            sleeping: sleeping,
+            screensAsleep: screensAsleep,
+            screenLocked: screenLocked,
+            resizing: resizing,
+            panelVisible: panel?.isVisible == true,
+            panelOccluded: panelOccluded,
+            lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled
+        )
+        islandViewState.animationEnabled = conditions.allowsAnimation
     }
     /// Synthetic-data-only integration check for native tracking through resize.
     private func runHoverSmoke() async {
@@ -821,6 +895,7 @@ final class IslandDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
             hideIsland()
         } else {
             sleeping = false
+            panelOccluded = false
             islandViewState.interaction = IslandInteractionState()
             reposition()
             panel?.orderFrontRegardless()
@@ -870,6 +945,9 @@ final class IslandDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
     }
     @objc private func quit() { NSApp.terminate(nil) }
     func applicationWillTerminate(_ notification: Notification) {
+        NotificationCenter.default.removeObserver(self)
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        DistributedNotificationCenter.default().removeObserver(self)
         if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
         escapeMonitor = nil
     }

@@ -93,10 +93,12 @@ public enum RefreshClient {
 
 /// Owned by the same Mac lifecycle as CollectorLease. No listener is started by CLI/MCP.
 public actor RefreshServer {
+    private var source: DispatchSourceRead?
+    private var cancelWaiter: CheckedContinuation<Void, Never>?
     private var task: Task<Void, Never>?
     public init() {}
     public func start(directory: URL, handler: @escaping @Sendable (String?) async throws -> Void) throws {
-        guard task == nil else { throw IPCError.invalid }
+        guard task == nil, source == nil else { throw IPCError.invalid }
         try PrivateFile.prepareDirectory(directory)
         let path = directory.appendingPathComponent("refresh.sock").path
         var info = stat()
@@ -112,29 +114,61 @@ public actor RefreshServer {
         guard chmod(path, 0o600) == 0, listen(fd, 8) == 0 else {
             close(fd); unlink(path); throw IPCError.unavailable
         }
+        let (signals, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let queue = DispatchQueue(label: "com.hekmon.ammo.refresh-ipc", qos: .utility)
+        let readSource = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        readSource.setEventHandler { continuation.yield(()) }
+        readSource.setCancelHandler { [weak self] in
+            close(fd)
+            unlink(path)
+            continuation.finish()
+            Task { await self?.finishSourceCancel() }
+        }
+        self.source = readSource
+        // Event-driven accept loop: zero idle polling wakeups and no cooperative
+        // thread blocked in poll() between refresh requests.
         task = Task.detached {
-            defer { close(fd); unlink(path) }
-            while !Task.isCancelled {
-                do {
-                    try SocketIO.wait(fd, events: Int16(POLLIN), deadline: ProcessInfo.processInfo.systemUptime + 1)
+            for await _ in signals {
+                while !Task.isCancelled {
                     let peer = accept(fd, nil, nil)
-                    guard peer >= 0 else { continue }
-                    defer { close(peer) }
-                    guard fcntl(peer, F_SETFD, FD_CLOEXEC) == 0,
-                          fcntl(peer, F_SETFL, O_NONBLOCK) == 0 else { throw IPCError.unavailable }
-                    var enabled: Int32 = 1
-                    _ = setsockopt(peer, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size))
-                    try SocketIO.authorized(peer)
-                    let data = try SocketIO.line(peer, deadline: ProcessInfo.processInfo.systemUptime + 1)
-                    guard let input = try JSONSerialization.jsonObject(with: data) as? [String: String],
-                          Set(input.keys).isSubset(of: ["version", "operation", "provider"]), input["version"] == "1", input["operation"] == "refresh",
-                          input["provider"].map({ $0.range(of: "^[a-z0-9_-]{1,40}$", options: .regularExpression) != nil }) ?? true else { throw IPCError.invalid }
-                    var ok = true
-                    do { try await handler(input["provider"]) } catch { ok = false }
-                    try SocketIO.send(Data((ok ? "{\"ok\":true}\n" : "{\"ok\":false}\n").utf8), fd: peer, deadline: ProcessInfo.processInfo.systemUptime + 1)
-                } catch { /* Fail closed, bounded request; no input or identifiers enter logs. */ }
+                    guard peer >= 0 else {
+                        if errno == EINTR { continue }
+                        break
+                    }
+                    do {
+                        defer { close(peer) }
+                        guard fcntl(peer, F_SETFD, FD_CLOEXEC) == 0,
+                              fcntl(peer, F_SETFL, O_NONBLOCK) == 0 else { throw IPCError.unavailable }
+                        var enabled: Int32 = 1
+                        _ = setsockopt(peer, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size))
+                        try SocketIO.authorized(peer)
+                        let data = try SocketIO.line(peer, deadline: ProcessInfo.processInfo.systemUptime + 1)
+                        guard let input = try JSONSerialization.jsonObject(with: data) as? [String: String],
+                              Set(input.keys).isSubset(of: ["version", "operation", "provider"]), input["version"] == "1", input["operation"] == "refresh",
+                              input["provider"].map({ $0.range(of: "^[a-z0-9_-]{1,40}$", options: .regularExpression) != nil }) ?? true else { throw IPCError.invalid }
+                        var ok = true
+                        do { try await handler(input["provider"]) } catch { ok = false }
+                        try SocketIO.send(Data((ok ? "{\"ok\":true}\n" : "{\"ok\":false}\n").utf8), fd: peer, deadline: ProcessInfo.processInfo.systemUptime + 1)
+                    } catch { /* Fail closed, bounded request; no input or identifiers enter logs. */ }
+                }
             }
         }
+        readSource.resume()
     }
-    public func stop() async { task?.cancel(); await task?.value; task = nil }
+    private func finishSourceCancel() {
+        cancelWaiter?.resume()
+        cancelWaiter = nil
+    }
+    public func stop() async {
+        // Stop the accept task before closing fd so accept() cannot race close().
+        task?.cancel()
+        await task?.value
+        task = nil
+        guard let activeSource = source else { return }
+        source = nil
+        await withCheckedContinuation { continuation in
+            cancelWaiter = continuation
+            activeSource.cancel()
+        }
+    }
 }

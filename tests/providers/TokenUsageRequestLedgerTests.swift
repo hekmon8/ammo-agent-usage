@@ -251,4 +251,92 @@ final class TokenUsageRequestLedgerTests: XCTestCase {
         let rewind = try scan(QuotaRules.date("2026-10-01T01:00:00Z")!, zone)
         XCTAssertTrue(rewind.snapshot.buckets.isEmpty)
     }
+
+    func testIncrementalPerFileCacheReReadsOnlyModifiedFileAndMatchesColdScan() throws {
+        TokenUsageScanner.clearCachedAnalysis()
+        defer { TokenUsageScanner.clearCachedAnalysis() }
+        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let unchangedFile = root.appendingPathComponent("session-a.jsonl")
+        let activeFile = root.appendingPathComponent("session-b.jsonl")
+
+        var unchangedData = Data()
+        unchangedData.append(try line("session_meta", ["id": "shared", "session_id": "tree"]))
+        unchangedData.append(10)
+        unchangedData.append(try line("turn_context", ["turn_id": "turn", "model": "gpt-6.1-sol"]))
+        unchangedData.append(10)
+        // Irrelevant large response_item skipped by FastJSONLineInspector
+        unchangedData.append(try line("response_item", ["content": String(repeating: "x", count: 8192)]))
+        unchangedData.append(10)
+        unchangedData.append(try request("r1", thread: "shared", session: "tree", input: 100, total: 100, totalOutput: 20, second: 1))
+        unchangedData.append(10)
+        try unchangedData.write(to: unchangedFile)
+
+        var activeData = Data()
+        activeData.append(try line("session_meta", ["id": "shared", "session_id": "tree"]))
+        activeData.append(10)
+        activeData.append(try line("turn_context", ["turn_id": "turn", "model": "gpt-6.1-sol"]))
+        activeData.append(10)
+        activeData.append(try request("r2", thread: "shared", session: "tree", input: 150, total: 250, totalOutput: 40, second: 2))
+        activeData.append(10)
+        try activeData.write(to: activeFile)
+
+        let roots = TokenUsageLogRoots(claude: [], codex: [root])
+        let cold = try TokenUsageScanner.analyze(roots: roots, timeZone: zone, now: end,
+                                                 deviceID: "test", epoch: "test", sequence: 1, byteLimit: 1_000_000)
+        let coldSource = try XCTUnwrap(cold.localAnalysis?.sources.first(where: { $0.agent == .codex }))
+        XCTAssertEqual(coldSource.bytesRead, unchangedData.count + activeData.count)
+        XCTAssertEqual(cold.snapshot.buckets.first?.tokens.total, 290)
+
+        // Append only to activeFile; unchangedFile must not be re-read from disk.
+        activeData.append(try request("r3", thread: "shared", session: "tree", input: 50, total: 300, totalOutput: 60, second: 3))
+        activeData.append(10)
+        // Also duplicate r1 across files to verify cross-file deduplication with cached file.
+        activeData.append(try request("r1", thread: "shared", session: "tree", input: 100, total: 100, totalOutput: 20, second: 4))
+        activeData.append(10)
+        try activeData.write(to: activeFile)
+
+        let incremental = try TokenUsageScanner.analyze(roots: roots, timeZone: zone, now: end,
+                                                        deviceID: "test", epoch: "test", sequence: 2, byteLimit: 1_000_000)
+        let incSource = try XCTUnwrap(incremental.localAnalysis?.sources.first(where: { $0.agent == .codex }))
+        XCTAssertFalse(incSource.reusedUnchangedFiles)
+        XCTAssertEqual(incSource.readFiles, 2)
+        XCTAssertEqual(incSource.bytesRead, activeData.count, "Only the modified file should be read from disk")
+
+        // Compare incremental result bit-for-bit against a fresh cold scan.
+        TokenUsageScanner.clearCachedAnalysis()
+        let freshCold = try TokenUsageScanner.analyze(roots: roots, timeZone: zone, now: end,
+                                                      deviceID: "test", epoch: "test", sequence: 2, byteLimit: 1_000_000)
+        XCTAssertEqual(incremental.snapshot.buckets, freshCold.snapshot.buckets)
+        XCTAssertEqual(incremental.localAnalysis?.costs.map(\.pricedTokens), freshCold.localAnalysis?.costs.map(\.pricedTokens))
+        XCTAssertEqual(incremental.localAnalysis?.costs.map(\.unpricedTokens), freshCold.localAnalysis?.costs.map(\.unpricedTokens))
+        XCTAssertEqual(incSource.reasons, freshCold.localAnalysis?.sources.first(where: { $0.agent == .codex })?.reasons)
+    }
+
+    func testFastJSONLineInspectorSkipsIrrelevantRowsAndDetectsMalformedSyntax() {
+        XCTAssertEqual(FastJSONLineInspector.inspect(Data(#"{"type":"response_item","payload":{"text":"hello"}}"#.utf8), agent: .codex), .skip)
+        XCTAssertEqual(FastJSONLineInspector.inspect(Data(#"{"type":"event_msg","payload":{"type":"item_completed","n":1}}"#.utf8), agent: .codex), .skip)
+        XCTAssertEqual(FastJSONLineInspector.inspect(Data(#"{"payload":{"type":"item_completed"},"type":"event_msg"}"#.utf8), agent: .codex), .skip)
+        XCTAssertEqual(FastJSONLineInspector.inspect(Data(#"{"payload":{"type":"token_count"},"type":"event_msg"}"#.utf8), agent: .codex), .parseFull)
+        XCTAssertEqual(FastJSONLineInspector.inspect(Data(#"{"type":"session_meta","payload":{"id":"s"}}"#.utf8), agent: .codex), .parseFull)
+        XCTAssertEqual(FastJSONLineInspector.inspect(Data(#"{"\u0074ype":"session_meta","payload":{}}"#.utf8), agent: .codex), .parseFull)
+
+        XCTAssertEqual(FastJSONLineInspector.inspect(Data(#"{"type":"user","message":{"content":"hi"}}"#.utf8), agent: .claudeCode), .skip)
+        XCTAssertEqual(FastJSONLineInspector.inspect(Data(#"{"type":"assistant","message":{"content":"no usage"}}"#.utf8), agent: .claudeCode), .skip)
+        XCTAssertEqual(FastJSONLineInspector.inspect(Data(#"{"message":{"usage":{"input_tokens":1}},"type":"assistant"}"#.utf8), agent: .claudeCode), .parseFull)
+
+        for invalid in [
+            Data("{truncated".utf8),
+            Data("[]".utf8),
+            Data(#"{"type":"response_item",}"#.utf8),
+            Data(#"{"type":"response_item"} trailing"#.utf8),
+            Data([0x7B, 0x22, 0x61, 0x22, 0x3A, 0x22, 0xFF, 0x22, 0x7D]), // invalid UTF-8 byte
+            Data([0x7B, 0x22, 0x61, 0x22, 0x3A, 0x22, 0x0A, 0x22, 0x7D]), // unescaped newline in string
+        ] {
+            XCTAssertEqual(FastJSONLineInspector.inspect(invalid, agent: .codex), .malformed)
+            XCTAssertEqual(FastJSONLineInspector.inspect(invalid, agent: .claudeCode), .malformed)
+        }
+    }
 }

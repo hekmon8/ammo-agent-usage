@@ -1,6 +1,12 @@
 import Combine
 import Foundation
 import SwiftUI
+import QuartzCore
+#if canImport(AppKit)
+import AppKit
+#elseif canImport(UIKit)
+import UIKit
+#endif
 import QuotaCore
 
 public enum QuotaAppearanceKeys {
@@ -61,7 +67,17 @@ public enum QuotaVisualState: String, Equatable, Sendable {
     }
 
     public func color(for scheme: ColorScheme) -> Color {
-        let hex: UInt32 = switch (self, scheme == .dark) {
+        let rgb = rgbComponents(for: scheme == .dark)
+        return Color(red: rgb.r, green: rgb.g, blue: rgb.b)
+    }
+
+    func cgColor(for isDark: Bool, alpha: CGFloat = 1) -> CGColor {
+        let rgb = rgbComponents(for: isDark)
+        return CGColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: alpha)
+    }
+
+    private func rgbComponents(for isDark: Bool) -> (r: Double, g: Double, b: Double) {
+        let hex: UInt32 = switch (self, isDark) {
         case (.normal, true): 0xB6CDB8
         case (.normal, false): 0x506956
         case (.low, true): 0xEAC58A
@@ -71,9 +87,11 @@ public enum QuotaVisualState: String, Equatable, Sendable {
         case (.historical, true), (.unavailable, true): 0xA7ADA3
         case (.historical, false), (.unavailable, false): 0x676D65
         }
-        return Color(red: Double((hex >> 16) & 255) / 255,
-                     green: Double((hex >> 8) & 255) / 255,
-                     blue: Double(hex & 255) / 255)
+        return (
+            Double((hex >> 16) & 255) / 255,
+            Double((hex >> 8) & 255) / 255,
+            Double(hex & 255) / 255
+        )
     }
 }
 
@@ -179,17 +197,40 @@ public struct QuotaEdgeBorder: View {
                     dash: style == .calibrated || visual == .historical || visual == .unavailable ? [4, 3] : [])
     }
 
+    private var highlightMode: QuotaEdgeHighlightConfiguration.Mode {
+        guard animationEnabled, !reduceMotion, !lowPower else { return .none }
+        if let started = feedbackStarted {
+            if [.low, .exhausted].contains(visual) { return .feedbackPulse(started) }
+            if progress > 0 { return .feedbackSweep(started) }
+        }
+        if allowsAmbient, progress > 0 { return .ambient }
+        return .none
+    }
+
     public var body: some View {
+        let currentVisual = visual
+        let currentProgress = progress
+        let currentShape = shape
+        let currentStroke = stroke
+        let currentColor = currentVisual.color(for: scheme)
+        let mode = highlightMode
         ZStack {
-            shape.stroke(visual.color(for: scheme).opacity(0.23), style: stroke)
-            if progress > 0 {
-                shape.trim(from: 0, to: progress)
-                    .stroke(visual.color(for: scheme).opacity(visual == .historical ? 0.42 : 0.82), style: stroke)
+            currentShape.stroke(currentColor.opacity(0.23), style: currentStroke)
+            if currentProgress > 0 {
+                currentShape.trim(from: 0, to: currentProgress)
+                    .stroke(currentColor.opacity(currentVisual == .historical ? 0.42 : 0.82), style: currentStroke)
             }
-            if allowsAmbient || (feedbackStarted != nil && animationEnabled && !reduceMotion && !lowPower) {
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
-                    animatedHighlight(at: context.date)
-                }
+            if mode != .none {
+                QuotaEdgeHighlightView(configuration: QuotaEdgeHighlightConfiguration(
+                    attachesToTop: attachesToTop,
+                    cornerRadius: style == .soft ? 26 : 20,
+                    progress: currentProgress,
+                    dashed: style == .calibrated || currentVisual == .historical || currentVisual == .unavailable,
+                    trackLineWidth: style == .soft ? 2.4 : 1.8,
+                    visual: currentVisual,
+                    isDark: scheme == .dark,
+                    mode: mode
+                ))
             }
         }
         .allowsHitTesting(false)
@@ -211,26 +252,356 @@ public struct QuotaEdgeBorder: View {
             if !Task.isCancelled { feedbackStarted = nil }
         }
     }
+}
 
-    @ViewBuilder
-    private func animatedHighlight(at date: Date) -> some View {
-        let color = visual.color(for: scheme)
-        let feedback = feedbackStarted.map { date.timeIntervalSince($0) }
-        if let feedback, feedback >= 0, feedback < 0.7, [.low, .exhausted].contains(visual) {
-            shape.stroke(color.opacity(sin(feedback / 0.7 * .pi) * 0.7), style: stroke)
-        } else if progress > 0 {
-            let position = feedback.map { min(1, max(0, $0 / 0.9)) }
-                ?? date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 6.4) / 6.4
-            let end = min(progress, position)
-            let start = min(progress, max(0, position - 0.08))
-            if end > start {
-                shape.trim(from: start, to: end)
-                    .stroke(scheme == .dark ? Color.white.opacity(0.9) : color, style: StrokeStyle(lineWidth: 2.6))
-                    .mask(shape.stroke(.white, style: stroke))
-            }
+/// Piecewise-linear CoreAnimation keyframes matching `end = min(progress, t)`
+/// and `start = min(progress, max(0, t - 0.08))` without waking the main thread.
+struct QuotaEdgeHighlightKeyframes: Equatable, Sendable {
+    static let highlightWidth: Double = 0.08
+    static let ambientDuration: CFTimeInterval = 6.4
+    static let feedbackSweepDuration: CFTimeInterval = 0.9
+    static let feedbackPulseDuration: CFTimeInterval = 0.7
+
+    let strokeStartTimes: [Double]
+    let strokeStartValues: [Double]
+    let strokeEndTimes: [Double]
+    let strokeEndValues: [Double]
+
+    static func make(progress rawProgress: Double) -> Self {
+        let progress = min(1, max(0, rawProgress))
+        let endTimes: [Double]
+        let endValues: [Double]
+        if progress >= 1 {
+            endTimes = [0, 1]
+            endValues = [0, 1]
+        } else {
+            endTimes = [0, progress, 1]
+            endValues = [0, progress, progress]
         }
+
+        let width = highlightWidth
+        let startTimes: [Double]
+        let startValues: [Double]
+        if progress + width < 1 {
+            startTimes = [0, width, progress + width, 1]
+            startValues = [0, 0, progress, progress]
+        } else {
+            startTimes = [0, width, 1]
+            startValues = [0, 0, 1 - width]
+        }
+
+        return Self(
+            strokeStartTimes: startTimes,
+            strokeStartValues: startValues,
+            strokeEndTimes: endTimes,
+            strokeEndValues: endValues
+        )
     }
 }
+
+struct QuotaEdgeHighlightConfiguration: Equatable, Sendable {
+    enum Mode: Equatable, Sendable {
+        case none
+        case ambient
+        case feedbackSweep(Date)
+        case feedbackPulse(Date)
+    }
+
+    let attachesToTop: Bool
+    let cornerRadius: CGFloat
+    let progress: Double
+    let dashed: Bool
+    let trackLineWidth: CGFloat
+    let visual: QuotaVisualState
+    let isDark: Bool
+    let mode: Mode
+}
+
+@MainActor
+private final class QuotaEdgeHighlightController {
+    let highlightLayer = CAShapeLayer()
+    let maskLayer = CAShapeLayer()
+    let pulseLayer = CAShapeLayer()
+    private var lastConfiguration: QuotaEdgeHighlightConfiguration?
+    private var lastBoundsSize: CGSize = .zero
+
+    init(hostLayer: CALayer) {
+        highlightLayer.fillColor = nil
+        highlightLayer.lineCap = .butt
+        highlightLayer.lineWidth = 2.6
+        highlightLayer.strokeStart = 0
+        highlightLayer.strokeEnd = 0
+        highlightLayer.isHidden = true
+
+        maskLayer.fillColor = nil
+        maskLayer.lineCap = .butt
+        maskLayer.strokeColor = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
+
+        pulseLayer.fillColor = nil
+        pulseLayer.lineCap = .butt
+        pulseLayer.opacity = 0
+        pulseLayer.isHidden = true
+
+        highlightLayer.mask = maskLayer
+        hostLayer.addSublayer(highlightLayer)
+        hostLayer.addSublayer(pulseLayer)
+    }
+
+    func update(configuration: QuotaEdgeHighlightConfiguration, bounds: CGRect, flipPathY: Bool) {
+        let boundsChanged = bounds.size != lastBoundsSize
+        let configChanged = configuration != lastConfiguration
+        guard boundsChanged || configChanged else { return }
+        lastBoundsSize = bounds.size
+        lastConfiguration = configuration
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
+        guard bounds.width > 0, bounds.height > 0, configuration.mode != .none else {
+            stopAnimations()
+            return
+        }
+
+        let rawPath = QuotaBoundaryShape(
+            attachesToTop: configuration.attachesToTop,
+            cornerRadius: configuration.cornerRadius
+        ).path(in: bounds).cgPath
+        let cgPath: CGPath
+        if flipPathY {
+            var transform = CGAffineTransform(translationX: 0, y: bounds.height).scaledBy(x: 1, y: -1)
+            cgPath = rawPath.copy(using: &transform) ?? rawPath
+        } else {
+            cgPath = rawPath
+        }
+
+        highlightLayer.frame = bounds
+        maskLayer.frame = bounds
+        pulseLayer.frame = bounds
+        highlightLayer.path = cgPath
+        maskLayer.path = cgPath
+        pulseLayer.path = cgPath
+
+        let dash: [NSNumber]? = configuration.dashed ? [4, 3] : nil
+        maskLayer.lineWidth = configuration.trackLineWidth
+        maskLayer.lineDashPattern = dash
+        pulseLayer.lineWidth = configuration.trackLineWidth
+        pulseLayer.lineDashPattern = dash
+
+        let visualColor = configuration.visual.cgColor(for: configuration.isDark)
+        highlightLayer.strokeColor = configuration.isDark
+            ? CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.9)
+            : visualColor
+        pulseLayer.strokeColor = visualColor
+
+        guard configChanged || (boundsChanged && highlightLayer.animation(forKey: "edgeSweep") == nil && pulseLayer.animation(forKey: "edgePulse") == nil) else {
+            return
+        }
+
+        highlightLayer.removeAnimation(forKey: "edgeSweep")
+        pulseLayer.removeAnimation(forKey: "edgePulse")
+
+        switch configuration.mode {
+        case .none:
+            highlightLayer.isHidden = true
+            pulseLayer.isHidden = true
+
+        case .ambient:
+            pulseLayer.isHidden = true
+            highlightLayer.isHidden = false
+            highlightLayer.add(makeSweepAnimation(
+                progress: configuration.progress,
+                duration: QuotaEdgeHighlightKeyframes.ambientDuration,
+                repeatCount: .infinity
+            ), forKey: "edgeSweep")
+
+        case .feedbackSweep:
+            pulseLayer.isHidden = true
+            highlightLayer.isHidden = false
+            highlightLayer.add(makeSweepAnimation(
+                progress: configuration.progress,
+                duration: QuotaEdgeHighlightKeyframes.feedbackSweepDuration,
+                repeatCount: 1
+            ), forKey: "edgeSweep")
+
+        case .feedbackPulse:
+            highlightLayer.isHidden = true
+            pulseLayer.isHidden = false
+            let pulse = CAKeyframeAnimation(keyPath: "opacity")
+            pulse.keyTimes = [0, 0.25, 0.5, 0.75, 1]
+            pulse.values = [0.0, 0.495, 0.7, 0.495, 0.0]
+            pulse.duration = QuotaEdgeHighlightKeyframes.feedbackPulseDuration
+            pulse.calculationMode = .linear
+            pulse.isRemovedOnCompletion = true
+            pulseLayer.add(pulse, forKey: "edgePulse")
+        }
+    }
+
+    func stopAnimations() {
+        highlightLayer.removeAllAnimations()
+        pulseLayer.removeAllAnimations()
+        highlightLayer.isHidden = true
+        pulseLayer.isHidden = true
+        lastConfiguration = nil
+    }
+
+    private func makeSweepAnimation(progress: Double, duration: CFTimeInterval, repeatCount: Float) -> CAAnimationGroup {
+        let frames = QuotaEdgeHighlightKeyframes.make(progress: progress)
+
+        let start = CAKeyframeAnimation(keyPath: "strokeStart")
+        start.keyTimes = frames.strokeStartTimes.map { NSNumber(value: $0) }
+        start.values = frames.strokeStartValues.map { NSNumber(value: $0) }
+        start.calculationMode = .linear
+
+        let end = CAKeyframeAnimation(keyPath: "strokeEnd")
+        end.keyTimes = frames.strokeEndTimes.map { NSNumber(value: $0) }
+        end.values = frames.strokeEndValues.map { NSNumber(value: $0) }
+        end.calculationMode = .linear
+
+        let group = CAAnimationGroup()
+        group.animations = [start, end]
+        group.duration = duration
+        group.repeatCount = repeatCount
+        group.isRemovedOnCompletion = repeatCount == 1
+        return group
+    }
+}
+
+#if canImport(AppKit)
+@MainActor
+private final class QuotaEdgeHighlightNSView: NSView {
+    private var controller: QuotaEdgeHighlightController?
+    private var configuration: QuotaEdgeHighlightConfiguration?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        wantsLayer = true
+    }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func apply(_ configuration: QuotaEdgeHighlightConfiguration) {
+        self.configuration = configuration
+        syncLayer()
+    }
+
+    override func layout() {
+        super.layout()
+        syncLayer()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            controller?.stopAnimations()
+        } else {
+            syncLayer()
+        }
+    }
+
+    private func syncLayer() {
+        guard let hostLayer = layer else { return }
+        let controller = self.controller ?? {
+            let created = QuotaEdgeHighlightController(hostLayer: hostLayer)
+            self.controller = created
+            return created
+        }()
+        guard let configuration else { return }
+        // AppKit layer-backed views with isFlipped == true have hostLayer.isGeometryFlipped == true;
+        // if a host layer is ever unflipped, invert Y so the notch opening stays at the top.
+        controller.update(configuration: configuration, bounds: bounds, flipPathY: !hostLayer.isGeometryFlipped)
+    }
+
+    func tearDown() {
+        controller?.stopAnimations()
+    }
+}
+
+private struct QuotaEdgeHighlightView: NSViewRepresentable {
+    let configuration: QuotaEdgeHighlightConfiguration
+
+    func makeNSView(context: Context) -> QuotaEdgeHighlightNSView {
+        let view = QuotaEdgeHighlightNSView(frame: .zero)
+        view.apply(configuration)
+        return view
+    }
+
+    func updateNSView(_ nsView: QuotaEdgeHighlightNSView, context: Context) {
+        nsView.apply(configuration)
+    }
+
+    static func dismantleNSView(_ nsView: QuotaEdgeHighlightNSView, coordinator: ()) {
+        nsView.tearDown()
+    }
+}
+#elseif canImport(UIKit)
+@MainActor
+private final class QuotaEdgeHighlightUIView: UIView {
+    private lazy var controller = QuotaEdgeHighlightController(hostLayer: layer)
+    private var configuration: QuotaEdgeHighlightConfiguration?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        backgroundColor = .clear
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        isUserInteractionEnabled = false
+        backgroundColor = .clear
+    }
+
+    func apply(_ configuration: QuotaEdgeHighlightConfiguration) {
+        self.configuration = configuration
+        controller.update(configuration: configuration, bounds: bounds, flipPathY: false)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if let configuration {
+            controller.update(configuration: configuration, bounds: bounds, flipPathY: false)
+        }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil {
+            controller.stopAnimations()
+        } else if let configuration {
+            controller.update(configuration: configuration, bounds: bounds, flipPathY: false)
+        }
+    }
+
+    func tearDown() {
+        controller.stopAnimations()
+    }
+}
+
+private struct QuotaEdgeHighlightView: UIViewRepresentable {
+    let configuration: QuotaEdgeHighlightConfiguration
+
+    func makeUIView(context: Context) -> QuotaEdgeHighlightUIView {
+        let view = QuotaEdgeHighlightUIView(frame: .zero)
+        view.apply(configuration)
+        return view
+    }
+
+    func updateUIView(_ uiView: QuotaEdgeHighlightUIView, context: Context) {
+        uiView.apply(configuration)
+    }
+
+    static func dismantleUIView(_ uiView: QuotaEdgeHighlightUIView, coordinator: ()) {
+        uiView.tearDown()
+    }
+}
+#endif
 
 /// Fixed positions for every tick; changes never stretch or shuffle the scale.
 public struct QuotaStyledProgress: View {
