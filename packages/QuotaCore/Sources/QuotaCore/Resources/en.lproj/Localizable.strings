@@ -700,7 +700,7 @@
 "mac.share.create" = "Share this account";
 "mac.share.copyLink" = "Copy invite link";
 "mac.share.qrAccessibility" = "Quota-sharing invitation QR code";
-"mac.share.inviteExpires" = "Invitation expires: %@";
+"mac.share.inviteExpires" = "Expires at %@ (%@ left)";
 "mac.share.state.pending" = "Waiting for request";
 "mac.share.state.claimed" = "Approval needed";
 "mac.share.state.approved" = "Sharing";

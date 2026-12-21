@@ -700,7 +700,7 @@
 "mac.share.create" = "分享此账号";
 "mac.share.copyLink" = "复制邀请链接";
 "mac.share.qrAccessibility" = "额度分享邀请二维码";
-"mac.share.inviteExpires" = "邀请截止：%@";
+"mac.share.inviteExpires" = "%@ 截止（剩余 %@）";
 "mac.share.state.pending" = "等待申请";
 "mac.share.state.claimed" = "等待批准";
 "mac.share.state.approved" = "分享中";
