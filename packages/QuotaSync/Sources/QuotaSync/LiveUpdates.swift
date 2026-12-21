@@ -227,10 +227,24 @@ private func validLiveID(_ id: String) -> Bool {
     id.range(of: "^[A-Za-z0-9_-]{1,80}$", options: .regularExpression) != nil
 }
 
+private final class LiveTimestampFormatter: @unchecked Sendable {
+    static let shared = LiveTimestampFormatter()
+    private let lock = NSLock()
+    private let formatter: ISO8601DateFormatter
+
+    private init() {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        self.formatter = formatter
+    }
+
+    func string(from date: Date) -> String {
+        lock.withLock { formatter.string(from: date) }
+    }
+}
+
 private func liveTimestamp(_ date: Date) -> String {
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    return formatter.string(from: date)
+    LiveTimestampFormatter.shared.string(from: date)
 }
 
 private func requireLiveAcknowledgement(_ data: Data) throws {

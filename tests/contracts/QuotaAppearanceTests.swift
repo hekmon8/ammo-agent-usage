@@ -157,4 +157,43 @@ final class QuotaAppearanceTests: XCTestCase {
         XCTAssertFalse(closes, "Closing a U-shaped path would draw across the hardware notch")
         XCTAssertTrue(rect.contains(path.boundingRect))
     }
+
+    func testEdgeHighlightKeyframesMatchPiecewiseSweepFormula() {
+        func evaluate(times: [Double], values: [Double], at t: Double) -> Double {
+            XCTAssertEqual(times.count, values.count)
+            XCTAssertEqual(times.first, 0)
+            XCTAssertEqual(times.last, 1)
+            for idx in 1..<times.count {
+                XCTAssertGreaterThanOrEqual(times[idx], times[idx - 1])
+            }
+            for idx in 1..<times.count where t <= times[idx] {
+                let t0 = times[idx - 1], t1 = times[idx]
+                if t1 == t0 { return values[idx] }
+                let ratio = (t - t0) / (t1 - t0)
+                return values[idx - 1] + (values[idx] - values[idx - 1]) * ratio
+            }
+            return values.last!
+        }
+
+        let probes = [0.0, 0.03, 0.08, 0.12, 0.25, 0.5, 0.68, 0.76, 0.92, 0.96, 1.0]
+        for progress in [0.05, 0.08, 0.5, 0.68, 0.92, 0.96, 1.0] {
+            let frames = QuotaEdgeHighlightKeyframes.make(progress: progress)
+            for t in probes {
+                let expectedEnd = min(progress, t)
+                let expectedStart = min(progress, max(0, t - QuotaEdgeHighlightKeyframes.highlightWidth))
+                XCTAssertEqual(
+                    evaluate(times: frames.strokeEndTimes, values: frames.strokeEndValues, at: t),
+                    expectedEnd,
+                    accuracy: 1e-9,
+                    "strokeEnd mismatch for progress=\(progress) t=\(t)"
+                )
+                XCTAssertEqual(
+                    evaluate(times: frames.strokeStartTimes, values: frames.strokeStartValues, at: t),
+                    expectedStart,
+                    accuracy: 1e-9,
+                    "strokeStart mismatch for progress=\(progress) t=\(t)"
+                )
+            }
+        }
+    }
 }
