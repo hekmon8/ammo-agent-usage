@@ -15,7 +15,6 @@ struct ProviderConnectionsView: View {
     @State private var replacingConnectionID: String?
     @State private var sharingConnection: ProviderConnectionSummary?
     @State private var githubBillingConnection: ProviderConnectionSummary?
-    @State private var showsReceivedShares = false
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -25,7 +24,7 @@ struct ProviderConnectionsView: View {
                     VStack(alignment: .leading, spacing: 7) {
                         Text(L("settings.connections.accountCount", connections.count)).studioType(.caption).foregroundStyle(.secondary)
                     }
-                    Button(L("mac.share.receive")) { showsReceivedShares = true }
+                    Button(L("mac.share.receive")) { model.presentReceivedShares() }
                         .buttonStyle(StudioRaisedButtonStyle()).controlSize(.large)
                     Spacer()
                     Button { replacingConnectionID = nil; addingProvider = "codex"; adding = true } label: { Label(L("settings.connections.addAccount"), systemImage: "plus") }
@@ -69,9 +68,6 @@ struct ProviderConnectionsView: View {
         }
         .sheet(item: $githubBillingConnection) { connection in
             GitHubBillingDetailsView(model: model, connection: connection)
-        }
-        .sheet(isPresented: $showsReceivedShares) {
-            MacReceivedSharesView(model: model)
         }
     }
 
@@ -841,11 +837,26 @@ struct MacShareInviteView: View {
 }
 
 @MainActor
-private struct MacReceivedSharesView: View {
+struct MacReceivedSharesView: View {
     @ObservedObject var model: MacModel
     @Environment(\.dismiss) private var dismiss
-    @State private var link = ""
+    @State private var link: String
     @State private var name = ""
+    private let defaultRecipientName = ShareRecipientName.defaultName()
+
+    init(model: MacModel) {
+        self.model = model
+        _link = State(initialValue: model.pendingShareInviteLink)
+    }
+
+    private var parsedSourceHost: String? {
+        let trimmed = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let url = URL(string: trimmed),
+              case let .invitation(_, endpoint, _) = MacShareDeepLink.parse(url) else {
+            return nil
+        }
+        return endpoint.host ?? endpoint.absoluteString
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -857,16 +868,24 @@ private struct MacReceivedSharesView: View {
             Text(L("mac.share.recipientPrivacy")).foregroundStyle(.secondary)
             TextField(L("mac.share.linkPlaceholder"), text: $link)
                 .textFieldStyle(.roundedBorder)
-            TextField(L("mac.share.recipientName"), text: $name)
+            if let sourceHost = parsedSourceHost {
+                Text(L("phone.shares.source", sourceHost))
+                    .studioType(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            TextField(L("mac.share.recipientName", defaultRecipientName), text: $name)
                 .textFieldStyle(.roundedBorder)
             HStack {
                 Button(L("mac.share.claim")) {
                     Task {
                         let claimCount = model.receivedClaims.count
                         await model.claimSharedLink(link, recipientName: name)
-                        if model.receivedClaims.count > claimCount { link = "" }
+                        if model.receivedClaims.count > claimCount {
+                            link = ""
+                            model.clearPendingShareInvite()
+                        }
                     }
-                }.disabled(model.receivingBusy || link.isEmpty || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }.disabled(!ShareRecipientName.canSubmit(link: link, recipientName: name, busy: model.receivingBusy))
                 Button(L("mac.share.refresh")) { Task { await model.refreshReceivedShares() } }
                     .disabled(model.receivingBusy)
                 if model.receivingBusy { ProgressView().controlSize(.small) }
@@ -921,6 +940,19 @@ private struct MacReceivedSharesView: View {
         }
         .padding(24).frame(width: 640, height: 620)
         .studioType(.body).buttonStyle(StudioRaisedButtonStyle())
+        .onAppear {
+            if !model.pendingShareInviteLink.isEmpty {
+                link = model.pendingShareInviteLink
+            }
+        }
+        .onChange(of: model.pendingShareInviteRevision) { _, _ in
+            if !model.pendingShareInviteLink.isEmpty {
+                link = model.pendingShareInviteLink
+            }
+        }
+        .onDisappear {
+            model.clearPendingShareInvite()
+        }
         .task { await model.refreshReceivedShares() }
     }
 

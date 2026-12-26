@@ -489,6 +489,9 @@ final class MacModel: ObservableObject {
     @Published private(set) var receivedProjections: [String: ShareProjection] = [:]
     @Published private(set) var receivingBusy = false
     @Published var receivingMessage = LocalizedStatus.empty
+    @Published var showsReceivedSharesSheet = false
+    @Published var pendingShareInviteLink = ""
+    @Published private(set) var pendingShareInviteRevision = UUID()
     private var writer: SyncWriter?
     private var pairingBusy = false
     private let vault = KeychainVault()
@@ -1927,6 +1930,18 @@ final class MacModel: ObservableObject {
         model.connectionConfiguration = .init(deviceID: "fixture", epoch: "fixture", connections: [connection])
         return model
     }
+
+    static func preview(
+        receivedClaims: [ShareClaim] = [],
+        receivedGrants: [ShareGrant] = [],
+        receivedProjections: [String: ShareProjection] = [:]
+    ) -> MacModel {
+        let model = MacModel()
+        model.receivedClaims = receivedClaims
+        model.receivedGrants = receivedGrants
+        model.receivedProjections = receivedProjections
+        return model
+    }
     #endif
 
     func clearShareInvitation() {
@@ -2053,18 +2068,55 @@ final class MacModel: ObservableObject {
             catch { shareMessage = LocalizedStatus("mac.share.publishFailed") }
         }
     }
-    private func receivedKey(endpoint: URL, shareID: String) -> String {
+    nonisolated static func receivedShareKey(endpoint: URL, shareID: String) -> String {
         endpoint.absoluteString + "/" + shareID
     }
 
-    func claimSharedLink(_ link: String, recipientName: String) async {
+    private func receivedKey(endpoint: URL, shareID: String) -> String {
+        Self.receivedShareKey(endpoint: endpoint, shareID: shareID)
+    }
+
+    func presentReceivedShares(prefilledLink: String? = nil) {
+        if let prefilledLink {
+            let needsUpdate = pendingShareInviteLink != prefilledLink || !showsReceivedSharesSheet
+            if needsUpdate {
+                pendingShareInviteLink = prefilledLink
+                pendingShareInviteRevision = UUID()
+            }
+        }
+        showsReceivedSharesSheet = true
+    }
+
+    func clearPendingShareInvite() {
+        pendingShareInviteLink = ""
+    }
+
+    @discardableResult
+    func handleIncomingURL(_ url: URL) -> Bool {
+        switch MacShareDeepLink.parse(url) {
+        case .invitation(let link, _, _):
+            receivingMessage = .empty
+            presentReceivedShares(prefilledLink: link)
+            return true
+        case .invalid(let link):
+            receivingMessage = LocalizedStatus("phone.shares.invalidLink")
+            presentReceivedShares(prefilledLink: link)
+            return true
+        case .ignored:
+            return false
+        }
+    }
+
+    func claimSharedLink(_ link: String, recipientName: String,
+                         defaultHostName: String? = Host.current().localizedName) async {
         guard !receivingBusy else { return }
         receivingBusy = true
         defer { receivingBusy = false }
         do {
-            let name = recipientName.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !name.isEmpty, name.count <= 48,
-                  let url = URL(string: link.trimmingCharacters(in: .whitespacesAndNewlines))
+            guard let name = ShareRecipientName.resolve(recipientName, hostName: defaultHostName),
+                  let rawURL = URL(string: link.trimmingCharacters(in: .whitespacesAndNewlines)),
+                  case let .invitation(normalizedLink, _, _) = MacShareDeepLink.parse(rawURL),
+                  let url = URL(string: normalizedLink)
             else { throw SyncError.configuration }
             let invitation = try ShareInvitation.parse(url)
             let key = receivedKey(endpoint: invitation.endpoint, shareID: invitation.shareId)
@@ -2129,12 +2181,12 @@ final class MacModel: ObservableObject {
         }
     }
 
-    var dashboardShares: [(id: String, projection: ShareProjection)] {
-        receivedGrants.compactMap { grant in
-            let id = receivedKey(endpoint: grant.endpoint, shareID: grant.shareId)
-            guard let projection = receivedProjections[id], !projection.windows.isEmpty else { return nil }
-            return (id, projection)
-        }
+    var dashboardReceivedShares: [ReceivedShareOverviewItem] {
+        ReceivedShareOverviewItem.build(
+            grants: receivedGrants,
+            projections: receivedProjections,
+            claims: receivedClaims
+        )
     }
 
     func receivedProjection(for grant: ShareGrant) -> ShareProjection? {
@@ -2184,5 +2236,121 @@ final class MacModel: ObservableObject {
     func stop() async {
         collectionProgress = nil
         await collector?.stop(); await ipc.stop(); collector = nil; connected = false
+    }
+}
+
+enum ShareRecipientName {
+    static let maxLength = 48
+    static let fallback = "Mac"
+
+    static func defaultName(hostName: String? = Host.current().localizedName) -> String {
+        let trimmed = (hostName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return fallback }
+        return String(trimmed.prefix(maxLength))
+    }
+
+    static func resolve(_ input: String, hostName: String? = Host.current().localizedName) -> String? {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return defaultName(hostName: hostName)
+        }
+        guard trimmed.count <= maxLength else { return nil }
+        return trimmed
+    }
+
+    static func canSubmit(link: String, recipientName: String, busy: Bool) -> Bool {
+        !busy
+            && !link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && resolve(recipientName) != nil
+    }
+}
+
+enum MacShareDeepLink: Equatable, Sendable {
+    case invitation(link: String, endpoint: URL, shareID: String)
+    case invalid(link: String)
+    case ignored
+
+    static func parse(_ url: URL) -> Self {
+        guard url.scheme?.lowercased() == "quotaisland",
+              url.host?.lowercased() == "share" else {
+            return .ignored
+        }
+        let normalized = normalizedShareURL(url)
+        do {
+            let parsed = try ShareInvitation.parse(normalized)
+            return .invitation(link: normalized.absoluteString, endpoint: parsed.endpoint, shareID: parsed.shareId)
+        } catch {
+            return .invalid(link: url.absoluteString)
+        }
+    }
+
+    private static func normalizedShareURL(_ url: URL) -> URL {
+        if url.scheme == "quotaisland", url.host == "share" { return url }
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        components.scheme = components.scheme?.lowercased()
+        components.host = components.host?.lowercased()
+        return components.url ?? url
+    }
+}
+
+struct ReceivedShareOverviewItem: Identifiable, Sendable {
+    enum Kind: Sendable {
+        case quota(providerID: String, windows: [ShareWindow], capturedAt: String)
+        case waitingForValues(providerID: String?)
+        case pendingApproval(verificationCode: String)
+    }
+
+    let id: String
+    let sourceName: String
+    let kind: Kind
+
+    var isReadOnly: Bool { true }
+    var sourceLabel: String { L("mac.share.fromSource", sourceName) }
+    var readOnlyLabel: String { L("mac.share.readOnly") }
+
+    static func build(
+        grants: [ShareGrant],
+        projections: [String: ShareProjection],
+        claims: [ShareClaim]
+    ) -> [ReceivedShareOverviewItem] {
+        var items: [ReceivedShareOverviewItem] = []
+        items.reserveCapacity(grants.count + claims.count)
+        for grant in grants {
+            let key = MacModel.receivedShareKey(endpoint: grant.endpoint, shareID: grant.shareId)
+            let fallbackSource = grant.endpoint.host ?? grant.endpoint.absoluteString
+            if let projection = projections[key] {
+                let trimmedLabel = projection.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                let source = trimmedLabel.isEmpty ? fallbackSource : trimmedLabel
+                if projection.windows.isEmpty {
+                    items.append(ReceivedShareOverviewItem(
+                        id: key,
+                        sourceName: source,
+                        kind: .waitingForValues(providerID: projection.providerId)
+                    ))
+                } else {
+                    items.append(ReceivedShareOverviewItem(
+                        id: key,
+                        sourceName: source,
+                        kind: .quota(providerID: projection.providerId, windows: projection.windows, capturedAt: projection.capturedAt)
+                    ))
+                }
+            } else {
+                items.append(ReceivedShareOverviewItem(
+                    id: key,
+                    sourceName: fallbackSource,
+                    kind: .waitingForValues(providerID: nil)
+                ))
+            }
+        }
+        for claim in claims {
+            let key = MacModel.receivedShareKey(endpoint: claim.endpoint, shareID: claim.shareId)
+            let source = claim.endpoint.host ?? claim.endpoint.absoluteString
+            items.append(ReceivedShareOverviewItem(
+                id: key,
+                sourceName: source,
+                kind: .pendingApproval(verificationCode: claim.verificationCode)
+            ))
+        }
+        return items
     }
 }

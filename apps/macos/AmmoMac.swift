@@ -16,6 +16,7 @@ struct AmmoMacApp: App {
     var body: some Scene {
         Settings {
             LanguageSensitiveView { Text(L("island.settings.tagline")).padding() }
+                .onOpenURL { delegate.handleIncomingURL($0) }
         }
             .commands {
                 CommandGroup(after: .newItem) {
@@ -900,6 +901,17 @@ final class IslandDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
             reposition()
             panel?.orderFrontRegardless()
             updateMotionAvailability()
+        }
+    }
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            handleIncomingURL(url)
+        }
+    }
+    func handleIncomingURL(_ url: URL) {
+        guard !fixtureMode else { return }
+        if model.handleIncomingURL(url) {
+            openDashboard()
         }
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

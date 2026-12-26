@@ -32,43 +32,155 @@ struct ReceivedQuotaRow {
     }
 }
 
-private struct ReceivedQuotaSection: View {
+struct ReceivedQuotaSection: View {
     @Environment(\.colorScheme) private var scheme
-    let shares: [(id: String, projection: ShareProjection)]
+    let shares: [ReceivedShareOverviewItem]
+    let now: Date
+    let refreshing: Bool
+    let onRefresh: () -> Void
+    let onManage: () -> Void
 
     var body: some View {
+        let palette = PaperInk(scheme)
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            HStack(spacing: 8) {
                 Text(L("mac.share.receivedTitle")).studioType(.section)
+                readOnlyBadge(palette)
                 Spacer()
-                Text(L("mac.share.readOnly")).studioType(.caption).foregroundStyle(PaperInk(scheme).muted)
+                Button(L("mac.share.manageReceived"), action: onManage)
+                    .buttonStyle(StudioRaisedButtonStyle())
+                    .controlSize(.small)
+                    .accessibilityIdentifier("dashboard-manage-received-shares")
             }
-            ForEach(shares, id: \.id) { share in
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(share.projection.label).fontWeight(.semibold)
-                    ForEach(Array(share.projection.windows.enumerated()), id: \.offset) { _, window in
-                        let row = ReceivedQuotaRow(window: window, now: .now)
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(window.displayName ?? window.quotaKey)
-                            Spacer(minLength: 12)
-                            if let status = row.status {
-                                Text(status)
-                                    .studioType(.caption)
-                                    .foregroundStyle(PaperInk(scheme).warning)
-                            }
-                            ForEach(Array(row.values.enumerated()), id: \.offset) { _, value in
-                                Text(value)
-                            }
-                        }
-                        .monospacedDigit()
-                    }
-                }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .studioSurface(radius: 14)
+            ForEach(shares) { share in
+                shareCard(share, palette: palette)
             }
         }
         .accessibilityIdentifier("dashboard-received-quota")
+    }
+
+    private func shareCard(_ share: ReceivedShareOverviewItem, palette: PaperInk) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            switch share.kind {
+            case .quota(let providerID, let windows, _):
+                HStack(spacing: 10) {
+                    ProviderMark(providerID: providerID, size: 22)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(ProviderCatalog.identity(for: providerID).displayName)
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
+                        Text(share.sourceLabel)
+                            .studioType(.caption)
+                            .foregroundStyle(palette.muted)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 12)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                StudioDivider()
+                ForEach(Array(windows.enumerated()), id: \.offset) { index, window in
+                    let row = ReceivedQuotaRow(window: window, now: now)
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(window.displayName ?? window.quotaKey)
+                            .lineLimit(1)
+                        Spacer(minLength: 12)
+                        if let status = row.status {
+                            Text(status)
+                                .studioType(.caption)
+                                .foregroundStyle(palette.warning)
+                        }
+                        ForEach(Array(row.values.enumerated()), id: \.offset) { _, value in
+                            Text(value).fontWeight(.medium)
+                        }
+                    }
+                    .monospacedDigit()
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    if index < windows.count - 1 {
+                        StudioDivider().padding(.horizontal, 14)
+                    }
+                }
+
+            case .waitingForValues(let providerID):
+                HStack(spacing: 10) {
+                    if let providerID {
+                        ProviderMark(providerID: providerID, size: 22)
+                    } else {
+                        Image(systemName: "person.2")
+                            .foregroundStyle(palette.muted)
+                            .frame(width: 22, height: 22)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        if let providerID {
+                            Text(ProviderCatalog.identity(for: providerID).displayName)
+                                .font(.system(size: 13, weight: .semibold))
+                                .lineLimit(1)
+                            Text(share.sourceLabel)
+                                .studioType(.caption)
+                                .foregroundStyle(palette.muted)
+                                .lineLimit(1)
+                        } else {
+                            Text(share.sourceLabel)
+                                .font(.system(size: 13, weight: .semibold))
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 12)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                StudioDivider()
+                Text(L("mac.share.waitingValues"))
+                    .studioType(.caption)
+                    .foregroundStyle(palette.muted)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+
+            case .pendingApproval(let verificationCode):
+                HStack(spacing: 10) {
+                    Image(systemName: "hourglass")
+                        .foregroundStyle(palette.muted)
+                        .frame(width: 22, height: 22)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(share.sourceLabel)
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
+                        Text(L("mac.share.claimCode", verificationCode))
+                            .font(.caption.monospaced())
+                            .foregroundStyle(palette.muted)
+                            .textSelection(.enabled)
+                    }
+                    Spacer(minLength: 12)
+                    Text(L("mac.share.state.claimed"))
+                        .studioType(.caption)
+                        .foregroundStyle(palette.warning)
+                    Button(L("mac.share.checkApproval"), action: onRefresh)
+                        .buttonStyle(StudioRaisedButtonStyle())
+                        .controlSize(.small)
+                        .disabled(refreshing)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .studioSurface(radius: 11)
+        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(palette.divider, lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func readOnlyBadge(_ palette: PaperInk) -> some View {
+        Text(L("mac.share.readOnly"))
+            .studioType(.caption)
+            .foregroundStyle(palette.muted)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(palette.track.opacity(0.6), in: Capsule())
     }
 }
 
@@ -734,7 +846,7 @@ struct MacStudioDashboard: View {
                 StudioDivider(vertical: true)
                 ZStack {
                     PaperInk(scheme).canvas.ignoresSafeArea()
-                    workspace(values)
+                    workspace(values, now: context.date)
                         .id(route)
 
                 }
@@ -774,15 +886,23 @@ struct MacStudioDashboard: View {
             }
         }
         .onChange(of: route) { _, _ in showsBillingInspector = false }
+        .sheet(isPresented: $model.showsReceivedSharesSheet) {
+            MacReceivedSharesView(model: model)
+        }
+        .onOpenURL { url in
+            if fixture == nil {
+                _ = model.handleIncomingURL(url)
+            }
+        }
         .studioType(.body)
         .frame(minWidth: 820, idealWidth: 1080, minHeight: 560, idealHeight: 700)
     }
 
     @ViewBuilder
-    private func workspace(_ values: [QuotaPresentation]) -> some View {
+    private func workspace(_ values: [QuotaPresentation], now: Date) -> some View {
         switch route {
         case .overview:
-            overviewWorkspace(values)
+            overviewWorkspace(values, now: now)
         case .usage:
             TokenUsageView(model: model, fixtureMode: fixture != nil, onOpenSettings: { route = .sync })
         case .alerts:
@@ -794,9 +914,9 @@ struct MacStudioDashboard: View {
         }
     }
 
-    private func overviewWorkspace(_ values: [QuotaPresentation]) -> some View {
+    private func overviewWorkspace(_ values: [QuotaPresentation], now: Date) -> some View {
         let groups = QuotaAccountGroup.grouped(values)
-        let shares = fixture == nil ? model.dashboardShares : []
+        let shares = fixture == nil ? model.dashboardReceivedShares : []
         let canRefreshShares = fixture == nil && (!model.receivedClaims.isEmpty || !model.receivedGrants.isEmpty)
         let latestObservation = values.compactMap { $0.window.observedAt.flatMap(QuotaRules.date) }.max()
         return ScrollView {
@@ -824,6 +944,13 @@ struct MacStudioDashboard: View {
                                 .foregroundStyle(PaperInk(scheme).muted)
                         }
                         if fixture == nil {
+                            Button {
+                                model.presentReceivedShares()
+                            } label: {
+                                Label(L("mac.share.receivedTitle"), systemImage: "person.2")
+                            }
+                            .buttonStyle(StudioRaisedButtonStyle())
+                            .accessibilityIdentifier("dashboard-received-shares-entry")
                             Button {
                                 if model.connected, model.collectionProgress == nil { model.refresh() }
                                 if canRefreshShares { Task { await model.refreshReceivedShares() } }
@@ -878,7 +1005,13 @@ struct MacStudioDashboard: View {
                 }
 
                 if !shares.isEmpty {
-                    ReceivedQuotaSection(shares: shares)
+                    ReceivedQuotaSection(
+                        shares: shares,
+                        now: now,
+                        refreshing: model.receivingBusy,
+                        onRefresh: { Task { await model.refreshReceivedShares() } },
+                        onManage: { model.presentReceivedShares() }
+                    )
                 }
 
                 if fixture == nil, !model.message.isEmpty {

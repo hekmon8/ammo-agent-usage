@@ -690,10 +690,12 @@
 "mac.share.title" = "Quota sharing";
 "mac.share.manage" = "Manage sharing";
 "mac.share.receivedTitle" = "Shared with me";
+"mac.share.fromSource" = "Shared from %@";
+"mac.share.manageReceived" = "Manage";
 "mac.share.readOnly" = "Read only";
 "mac.share.receive" = "Accept invite";
 "mac.share.linkPlaceholder" = "Paste a quota-sharing link";
-"mac.share.recipientName" = "Your device name";
+"mac.share.recipientName" = "Your device name (optional, defaults to %@)";
 "mac.share.claim" = "Request access";
 "mac.share.checkApproval" = "Check approval";
 "mac.share.refresh" = "Refresh";
