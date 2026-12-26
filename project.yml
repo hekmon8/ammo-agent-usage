@@ -42,6 +42,8 @@ targets:
         LSUIElement: true
         QuotaICloudContainer: $(QI_ICLOUD_CONTAINER)
         QuotaHostedSyncEndpoint: $(QI_HOSTED_SYNC_ENDPOINT)
+        CFBundleURLTypes:
+          - CFBundleURLSchemes: [quotaisland]
     entitlements:
       path: native/Mac/Ammo.entitlements
       properties:
