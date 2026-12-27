@@ -689,6 +689,8 @@
 "settings.workbuddy.localHelp" = "使用此 Mac 上 WorkBuddy 桌面应用的现有登录查询各资源包的剩余点数，无需输入任何内容。每次刷新都会读取最新登录，WorkBuddy 续期后的令牌会自动生效。若登录已过期，下次打开 WorkBuddy 后即可恢复。尚未登录？先打开 WorkBuddy 应用并登录账号，再回到这里点击连接即可。";
 "mac.share.title" = "额度分享";
 "mac.share.manage" = "管理分享";
+"mac.share.awaitingApproval" = "等待对方批准";
+"mac.share.sentTitle" = "已发出的分享";
 "mac.share.receivedTitle" = "别人分享给我";
 "mac.share.fromSource" = "来自 %@ 的分享";
 "mac.share.manageReceived" = "管理";
@@ -708,8 +710,7 @@
 "mac.share.state.approved" = "分享中";
 "mac.share.state.expired" = "邀请已过期";
 "mac.share.state.revoked" = "已撤销";
-"mac.share.approveTitle" = "批准接收方";
-"mac.share.approveInfo" = "请确认 %@ 是目标接收方，且对方看到的核对码是 %@，然后再批准。";
+"mac.share.verifyCode" = "请与对方核对验证码：%@";
 "mac.share.approveButton" = "允许查看";
 "mac.share.revoke" = "撤销";
 "mac.share.close" = "关闭";
