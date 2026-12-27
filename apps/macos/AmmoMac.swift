@@ -489,10 +489,10 @@ final class IslandDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
         updateMotionAvailability()
     }
     @objc private func reposition() { reposition(animated: false) }
-    private func reposition(animated: Bool, from previousState: IslandPresentationState? = nil) {
+    private func reposition(on screens: [NSScreen] = NSScreen.screens, animated: Bool, from previousState: IslandPresentationState? = nil) {
         let selected = fixtureMode ? nil : UserDefaults.standard.string(forKey: "islandDisplayID")
-        let preferred = NSScreen.screens.first { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.stringValue == selected }
-        guard let screen = preferred ?? NSScreen.main ?? NSScreen.screens.first, let panel else { return }
+        let preferred = screens.first { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.stringValue == selected }
+        guard let screen = preferred ?? NSScreen.main ?? screens.first, let panel else { return }
         let camera: CGRect?
         if screen.safeAreaInsets.top > 0, let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea, right.minX > left.maxX {
             camera = CGRect(x: left.maxX, y: screen.frame.maxY - screen.safeAreaInsets.top, width: right.minX - left.maxX, height: screen.safeAreaInsets.top)
@@ -808,9 +808,16 @@ final class IslandDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
     private func smokeNotificationHandled(_ name: Notification.Name) {
         guard pendingSmokeNotifications.remove(name) != nil,
               pendingSmokeNotifications.isEmpty else { return }
-        hideIsland()
-        precondition(panel?.isVisible == false)
-        toggleIsland()
+        if fixtureMode {
+            let screens = NSScreen.screens
+            let flatScreens = screens.filter { $0.safeAreaInsets.top == 0 }
+            reposition(on: flatScreens, animated: false)
+            precondition(panel?.isVisible == false, "A display without a notch must not get a floating island")
+            reposition(on: flatScreens + screens.filter { $0.safeAreaInsets.top > 0 }, animated: false)
+            let notch = screens.first { $0.safeAreaInsets.top > 0 }
+            precondition(panel?.isVisible == (islandEnabled && notch != nil))
+            if islandEnabled, let notch { precondition(panel?.screen == notch) }
+        }
         openDashboard()
         dashboard?.performClose(nil)
         precondition(dashboard == nil)
