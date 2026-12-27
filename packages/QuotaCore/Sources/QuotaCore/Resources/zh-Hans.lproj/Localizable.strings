@@ -120,7 +120,7 @@
 "menu.picker.hideAll" = "全部隐藏";
 "menu.picker.footnote" = "更改立即生效；被隐藏的服务商仍保留在面板中。";
 "island.menu.quit" = "退出 Ammo";
-"island.menu.toggleIsland" = "显示 / 隐藏岛";
+"island.menu.toggleIsland" = "在刘海处显示用量";
 "island.overview.connectCta" = "打开额度面板连接服务";
 "island.overview.dashboardButton" = "额度面板";
 "island.overview.dashboardHelp" = "打开完整桌面页面，查看额度、管理账户与同步";
@@ -160,8 +160,7 @@
 "island.prefs.bottom" = "下方";
 "island.prefs.cancel" = "取消";
 "island.prefs.edgeMotion" = "启用额度边缘流光";
-"island.prefs.explain" = "岛只显示在一块屏幕；选定屏幕断开时回到主屏幕。登录启动使用系统登录项，需要从安装的 App 设置。";
-"island.prefs.followMainDisplay" = "跟随主屏幕";
+"island.prefs.explain" = "屏幕没有刘海时，点击菜单栏图标查看用量。登录启动使用系统登录项，请在已安装的 App 中设置。";
 "island.prefs.launchAtLogin" = "登录 Mac 时启动";
 "island.prefs.left" = "左侧";
 "island.prefs.partialSaveDetail" = "请从已安装的 Ammo App 重试，并在系统设置的登录项中检查是否需要允许。";
@@ -554,7 +553,7 @@
 "settings.credential.oauthToken" = "OAuth 访问令牌";
 "settings.credential.platformToken" = "平台访问令牌";
 "settings.credential.webCookie" = "网页会话 Cookie";
-"settings.island.appearanceHelp" = "选择展开时的布局，立即生效并保存在这台 Mac。";
+"settings.island.appearanceHelp" = "屏幕没有刘海时，点击菜单栏图标查看用量。";
 "settings.island.appearanceTitle" = "刘海外观";
 "settings.island.autoCollapseHelp" = "鼠标离开概览或详情后自动收起；系统开启“减少动态效果”时停用形变动画。";
 "settings.island.edgeGlowToggle" = "启用额度边缘流光";

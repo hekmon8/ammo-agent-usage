@@ -2,6 +2,7 @@ import Foundation
 import QuotaCore
 
 public enum IslandPreferenceKeys {
+    public static let enabled = "islandEnabled"
     public static let leftWindowID = "islandLeftWindowID"
     public static let rightWindowID = "islandRightWindowID"
     public static let thirdWindowID = "islandThirdWindowID"

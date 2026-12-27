@@ -120,7 +120,7 @@
 "menu.picker.hideAll" = "Hide All";
 "menu.picker.footnote" = "Changes apply immediately. Hidden providers stay in the dashboard.";
 "island.menu.quit" = "Quit Ammo";
-"island.menu.toggleIsland" = "Show / Hide Island";
+"island.menu.toggleIsland" = "Show usage at the notch";
 "island.overview.connectCta" = "Open Quota Dashboard to connect a service";
 "island.overview.dashboardButton" = "Quota Dashboard";
 "island.overview.dashboardHelp" = "Open the full desktop view to check quotas, manage accounts, and sync";
@@ -160,8 +160,7 @@
 "island.prefs.bottom" = "Bottom";
 "island.prefs.cancel" = "Cancel";
 "island.prefs.edgeMotion" = "Enable quota edge shimmer";
-"island.prefs.explain" = "The island appears on a single display; if that display disconnects it falls back to the main display. Launch at login uses the system login item and is managed from the installed app.";
-"island.prefs.followMainDisplay" = "Follow main display";
+"island.prefs.explain" = "On displays without a notch, check usage in the menu bar. To launch at login, set up the system login item from the installed app.";
 "island.prefs.launchAtLogin" = "Launch at Mac login";
 "island.prefs.left" = "Left";
 "island.prefs.partialSaveDetail" = "Retry from the installed Ammo app, then check System Settings > Login Items to approve it if needed.";
@@ -554,7 +553,7 @@
 "settings.credential.oauthToken" = "OAuth Access Token";
 "settings.credential.platformToken" = "Platform Access Token";
 "settings.credential.webCookie" = "Web Session Cookie";
-"settings.island.appearanceHelp" = "Choose the expanded layout; it takes effect immediately and is saved on this Mac.";
+"settings.island.appearanceHelp" = "On displays without a notch, check usage in the menu bar.";
 "settings.island.appearanceTitle" = "Notch Appearance";
 "settings.island.autoCollapseHelp" = "Collapses automatically when the mouse leaves the overview or details; morphing animations are disabled while the system's “Reduce Motion” is on.";
 "settings.island.edgeGlowToggle" = "Enable Quota Edge Glow";
