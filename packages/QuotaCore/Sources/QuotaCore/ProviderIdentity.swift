@@ -215,6 +215,10 @@ public extension QuotaWindow {
                 ? L("quota.reset.cardNext", date.formatted(date: .abbreviated, time: .omitted))
                 : L("quota.reset.recentDeadline", date.formatted(date: .abbreviated, time: .shortened))
         }
+        return Self.resetDescription(until: date, now: now)
+    }
+
+    static func resetDescription(until date: Date, now: Date) -> String {
         let seconds = date.timeIntervalSince(now)
         guard seconds > 0 else { return L("quota.reset.waitingForRefresh") }
         let minutes = Int(ceil(seconds / 60))

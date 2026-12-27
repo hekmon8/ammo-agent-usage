@@ -152,12 +152,21 @@ public actor Collector {
         lowPower = value
         if interval != previous { rescheduleHealthyProviders() }
     }
+    private func healthyDeadline(for key: String, attempted: Date) -> Date {
+        let regular = attempted.addingTimeInterval(interval)
+        let reset = windows.lazy.filter { $0.providerId + "/" + $0.accountId == key }
+            .compactMap { $0.window.resetsAt.flatMap(QuotaRules.date) }
+            .filter { $0 > attempted && $0 < regular }.min()
+        // Give the provider time to publish the next cycle and respect the 10s fetch cooldown.
+        return reset.map { min(regular, $0.addingTimeInterval(10)) } ?? regular
+    }
+
     private func rescheduleHealthyProviders() {
         // Anchor to the last attempt, not the settings change. Never shorten a
         // failure's Retry-After/auth deadline or re-enable a paused provider.
         for key in health.keys where health[key]?.outcome == .ok && health[key]?.failures == 0 {
             if let attempted = lastAttempt[key] {
-                health[key]?.nextDue = attempted.addingTimeInterval(interval)
+                health[key]?.nextDue = healthyDeadline(for: key, attempted: attempted)
             }
         }
     }
@@ -308,11 +317,13 @@ public actor Collector {
                    let expense = hydrated.first(where: { $0.quotaKey == "cost-spend" }) {
                     githubExpenseObservations[key] = GitHubExpenseObservation(window: expense, observedAt: expenseObservedAt)
                 }
-                health[key]?.outcome = .ok; health[key]?.failures = 0; health[key]?.nextDue = now.addingTimeInterval(interval)
+                health[key]?.outcome = .ok; health[key]?.failures = 0
+                let due = healthyDeadline(for: key, attempted: now)
+                health[key]?.nextDue = due
                 if let retry = retryNotBefore, retry > now {
                     retryDeadlines[key] = max(retryDeadlines[key] ?? retry, retry)
                     health[key]?.outcome = .throttled; health[key]?.failures = 1
-                    health[key]?.nextDue = max(now.addingTimeInterval(interval), retryDeadlines[key] ?? retry)
+                    health[key]?.nextDue = max(due, retryDeadlines[key] ?? retry)
                 } else { retryDeadlines[key] = nil }
             } catch {
                 if Task.isCancelled { throw CancellationError() }

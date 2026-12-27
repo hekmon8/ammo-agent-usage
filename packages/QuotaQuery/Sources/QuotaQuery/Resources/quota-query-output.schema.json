@@ -10,6 +10,8 @@
     "capturedAt": {"type": "string"},
     "id": {"type": "string"},
     "providerId": {"type": "string"},
+    "displayName": {"type": ["string", "null"]},
+    "durationSeconds": {"type": ["integer", "null"]},
     "quotaKey": {"type": "string"},
     "availability": {"enum": ["available", "unavailable", "unlimited"]},
     "quality": {"enum": ["reported", "estimated", "unknown"]},

@@ -10,13 +10,20 @@ private actor StubProvider: QuotaProvider {
     nonisolated let definition = ProviderDefinition(id: "test", displayName: "Test", source: .userDefined)
     nonisolated let accountID = "test_account"
     var calls = 0
+    private let resetOffset: TimeInterval?
+    private let retry: Date?
+    init(resetOffset: TimeInterval? = nil, retry: Date? = nil) {
+        self.resetOffset = resetOffset
+        self.retry = retry
+    }
+    func retryNotBefore() async -> Date? { calls == 0 ? nil : retry }
     private var shouldFail = false
     func failNextFetch() { shouldFail = true }
     func fetch(now: Date) async throws -> [QuotaWindow] {
         calls += 1
         try await Task.sleep(for: .milliseconds(80))
         if shouldFail { shouldFail = false; throw ProviderFailure.network }
-        return [.reported(id: "test-primary", providerID: "test", accountID: accountID, alias: "Test", key: "primary", remainingBps: 6800, observedAt: now, staleAt: now.addingTimeInterval(600), duration: nil, resetsAt: nil, source: .userDefined)]
+        return [.reported(id: "test-primary", providerID: "test", accountID: accountID, alias: "Test", key: "primary", remainingBps: 6800, observedAt: now, staleAt: now.addingTimeInterval(600), duration: nil, resetsAt: resetOffset.map { now.addingTimeInterval($0) }, source: .userDefined)]
     }
 }
 private actor StubProviderNamed: QuotaProvider {
@@ -92,6 +99,43 @@ final class CollectorTests: XCTestCase {
         XCTAssertEqual(window["remainingBps"] as? Int, retained.remainingBps)
         XCTAssertEqual(window["observedAt"] as? String, retained.observedAt)
         XCTAssertEqual(window["staleAt"] as? String, retained.staleAt)
+    }
+
+    func testRetryAfterOverridesEarlierReset() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let retry = Date().addingTimeInterval(600)
+        let collector = try Collector(store: SnapshotStore(directory: directory), directory: directory,
+            providers: [StubProvider(resetOffset: 30, retry: retry)], deviceID: "mac", epoch: "epoch")
+        try await collector.start()
+        try await collector.refresh()
+        await collector.setRefreshInterval(.oneMinute)
+        let diagnostics = await collector.diagnostics()
+        XCTAssertEqual(diagnostics.first?.nextDue, retry)
+        XCTAssertEqual(diagnostics.first?.outcome, .throttled)
+        await collector.stop()
+    }
+
+    func testResetDeadlineRespectsCooldownLowPowerAndPause() async throws {
+        for offset: TimeInterval in [1, 90, -30] {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let collector = try Collector(store: SnapshotStore(directory: directory), directory: directory,
+                providers: [StubProvider(resetOffset: offset)], deviceID: "mac", epoch: "epoch")
+            let start = Date()
+            try await collector.start()
+            try await collector.refresh()
+            await collector.setLowPower(true)
+            let diagnostics = await collector.diagnostics()
+            let due = try XCTUnwrap(diagnostics.first?.nextDue)
+            XCTAssertEqual(due.timeIntervalSince(start), offset > 0 ? offset + 10 : 900, accuracy: 2)
+            XCTAssertGreaterThanOrEqual(due.timeIntervalSince(start), 10)
+            await collector.setEnabled(false, key: "test/test_account")
+            await collector.setRefreshInterval(.sixtyMinutes)
+            let paused = await collector.diagnostics()
+            XCTAssertNil(paused.first?.nextDue)
+            await collector.stop()
+        }
     }
 
     func testIntervalChangesRescheduleFromLastFetchAndRestoreAfterLowPower() async throws {

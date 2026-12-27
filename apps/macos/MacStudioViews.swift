@@ -82,8 +82,12 @@ struct ReceivedQuotaSection: View {
                 ForEach(Array(windows.enumerated()), id: \.offset) { index, window in
                     let row = ReceivedQuotaRow(window: window, now: now)
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Text(window.displayName ?? window.quotaKey)
-                            .lineLimit(1)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(window.title(providerID: providerID)).lineLimit(1)
+                            if let reset = window.resetDescription(now: now) {
+                                Text(reset).studioType(.caption).foregroundStyle(palette.muted)
+                            }
+                        }
                         Spacer(minLength: 12)
                         if let status = row.status {
                             Text(status)
@@ -543,7 +547,11 @@ struct MacStudioIslandContent: View {
                                     VStack(alignment: .leading, spacing: 6) {
                                         Text(value.window.shortDisplayName).font(.caption).lineLimit(1)
                                         Text(value.number).font(.title3.monospacedDigit())
-                                        Text(value.status).font(.caption2).lineLimit(1)
+                                        if value.window.window.resetsAt != nil && !value.isHistorical {
+                                            ResetLabel(value, compact: true).font(.caption2).lineLimit(1)
+                                        } else {
+                                            Text(value.status).font(.caption2).lineLimit(1)
+                                        }
                                         if value.visibleBps != nil { QuotaStyledProgress(value: value, style: .contour) }
                                     }
                                     .foregroundStyle(QuotaVisualState(value).color(for: .dark))
@@ -569,6 +577,10 @@ struct MacStudioIslandContent: View {
                                                 .foregroundStyle(QuotaVisualState(value).color(for: .dark))
                                         }
                                         Spacer(minLength: 8)
+                                        if value.window.window.resetsAt != nil {
+                                            ResetLabel(value, compact: true).font(.caption2).lineLimit(1)
+                                                .foregroundStyle(.white.opacity(0.7))
+                                        }
                                         QuotaRingGauge(value: value, diameter: 34, showsNumber: false)
                                     }
                                     .padding(10)

@@ -1,5 +1,7 @@
 "resetReminder.toggle" = "Quota reset reminders on this device";
-"resetReminder.lead" = "Remind before reset";
+"resetReminder.lead" = "Reminder time";
+"resetReminder.atReset" = "At reset";
+"resetReminder.providers" = "Providers";
 "resetReminder.minutes" = "%d minutes";
 "resetReminder.off" = "Reset reminders are off.";
 "resetReminder.waiting" = "Waiting for a fresh quota observation.";

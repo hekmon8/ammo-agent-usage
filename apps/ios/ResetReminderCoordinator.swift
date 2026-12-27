@@ -146,6 +146,7 @@ public final class ResetReminderCoordinator: ObservableObject {
         var leadMinutes: Int
         var fireAt, resetsAt, observedAt: Date
         var accepted: Bool
+        var providerID: String?
     }
     private struct State: Codable {
         var settings = ResetReminderSettings()
@@ -174,6 +175,11 @@ public final class ResetReminderCoordinator: ObservableObject {
     private var generation = UUID()
     private var authorizationGeneration = UUID()
     private var tail: Task<Void, Never>?
+    public var reminderProviderIDs: [String] {
+        Set(latestSnapshot?.windows.map(\.providerId) ?? [])
+            .union(settings.excludedProviderIDs ?? [])
+            .union(state.records.values.compactMap(\.providerID)).sorted()
+    }
     private var latestSnapshot: Snapshot?
     private var latestVerified = false
     private var latestClockOffset: TimeInterval = 0
@@ -368,8 +374,20 @@ public final class ResetReminderCoordinator: ObservableObject {
 
     public func setLeadMinutes(_ minutes: Int, now: Date = .now) async {
         guard ResetReminderSettings.leadChoices.contains(minutes) else { return }
+        state.settings.leadMinutes = minutes
+        await saveReminderOptions(now: now)
+    }
+
+    public func setProvider(_ id: String, enabled: Bool, now: Date = .now) async {
+        var excluded = state.settings.excludedProviderIDs ?? []
+        if enabled { excluded.remove(id) } else { excluded.insert(id) }
+        state.settings.excludedProviderIDs = excluded.isEmpty ? nil : excluded
+        await saveReminderOptions(now: now)
+    }
+
+    private func saveReminderOptions(now: Date) async {
         authorizationGeneration = UUID()
-        let ticket = UUID(); generation = ticket; state.settings.leadMinutes = minutes
+        let ticket = UUID(); generation = ticket
         guard persist(now: now) else { await clearOwned(ticket: generation, now: now); return }
         guard generation == ticket else { return }
         await reconcile(snapshot: latestSnapshot, verified: latestVerified, now: now, clockOffset: latestClockOffset, source: latestSource)
@@ -530,8 +548,22 @@ public final class ResetReminderCoordinator: ObservableObject {
             if let record = state.records[id] { state.issuedCycles[record.cycleID] = record.resetsAt }
         }
         client.remove(ids: Array(owned.subtracting(state.records.keys)))
-        // Account removals/pauses override preservation of an offline forecast.
-        let removedAccounts = state.records.filter { _, record in state.allowedAccounts.map { !$0.contains(record.accountKey) } ?? false }
+        // Older ledgers only identify a window by its hash. Recover its provider
+        // before applying exclusions, including while the snapshot is offline.
+        if let snapshot, state.records.values.contains(where: { $0.providerID == nil }) {
+            var providers: [String: String] = [:]
+            for window in snapshot.windows {
+                providers[ResetReminderPolicy.windowKey(snapshot: snapshot, window: window)] = window.providerId
+            }
+            for (id, record) in state.records where record.providerID == nil {
+                state.records[id]?.providerID = providers[record.windowKey]
+            }
+        }
+        let removedAccounts = state.records.filter { _, record in
+            if let allowed = state.allowedAccounts, !allowed.contains(record.accountKey) { return true }
+            guard let providerID = record.providerID else { return settings.excludedProviderIDs?.isEmpty == false }
+            return !settings.includes(providerID)
+        }
         guard await cancelRecords(removedAccounts, before: pending, evidenceAt: pendingEvidenceAt,
             time: time, clockTrusted: abs(clockOffset) <= 120, ticket: ticket) else { return }
         now = time()
@@ -636,7 +668,7 @@ public final class ResetReminderCoordinator: ObservableObject {
             let activeCycles = Set(state.issuedCycles.keys).union(state.records.values.map(\.cycleID))
             if !activeCycles.contains(request.cycleID) && activeCycles.count >= 2048 { capped = true; continue }
             guard remainsFresh(request, at: now) else { continue }
-            state.records[request.id] = Record(cycleID: request.cycleID, accountKey: request.accountKey, windowKey: request.windowKey, leadMinutes: settings.leadMinutes, fireAt: request.fireAt, resetsAt: request.resetsAt, observedAt: request.observedAt, accepted: false)
+            state.records[request.id] = Record(cycleID: request.cycleID, accountKey: request.accountKey, windowKey: request.windowKey, leadMinutes: settings.leadMinutes, fireAt: request.fireAt, resetsAt: request.resetsAt, observedAt: request.observedAt, accepted: false, providerID: request.providerID)
             guard persist(now: now) else { client.remove(ids: Array(owned.union(state.records.keys))); return }
             do {
                 now = time()

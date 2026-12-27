@@ -156,6 +156,31 @@ private enum WidgetAppearance {
     }
 }
 
+struct ResetCountdown: View {
+    let deadline: Date?
+    var body: some View {
+        let now = Date.now
+        if let deadline, deadline > now {
+            HStack(spacing: 3) {
+                Image(systemName: "arrow.clockwise")
+                Text(timerInterval: now...deadline, countsDown: true).monospacedDigit()
+                    .multilineTextAlignment(.trailing)
+            }
+            .font(.caption2).lineLimit(1).minimumScaleFactor(0.7)
+            .frame(maxWidth: 84, alignment: .trailing)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(L("phone.quota.resetsAt", deadline.formatted(date: .abbreviated, time: .shortened)))
+        }
+    }
+}
+
+private extension QuotaPresentation {
+    var countdownDeadline: Date? {
+        guard !isHistorical, [.fresh, .low, .exhausted].contains(state), !window.isResetCardWindow else { return nil }
+        return window.window.resetsAt.flatMap(QuotaRules.date)
+    }
+}
+
 private struct WidgetWindow: View {
     let value: QuotaPresentation
     let compact: Bool
@@ -171,6 +196,7 @@ private struct WidgetWindow: View {
                 Text(value.window.shortDisplayName)
                     .font(.caption2).lineLimit(1)
                 Spacer(minLength: 2)
+                ResetCountdown(deadline: value.countdownDeadline)
                 Text(value.number)
                     .font(.caption.weight(.semibold))
                     .lineLimit(1).minimumScaleFactor(0.6)
@@ -190,6 +216,7 @@ private struct WidgetWindow: View {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                    ResetCountdown(deadline: value.countdownDeadline)
                     if value.visibleBps == nil, value.window.unit == .money {
                         Text(L("widget.view.no.limit"))
                             .font(.caption2)
@@ -201,8 +228,6 @@ private struct WidgetWindow: View {
                 QuotaRingGauge(value: value, diameter: dense ? 36 : 46)
             }
         } else {
-            // Deliberately label + number + bar only: freshness is carried by the
-            // number's color, and the full status stays in the accessibility label.
             VStack(alignment: .leading, spacing: dense ? 4 : 7) {
                 HStack(spacing: 7) {
                     if !dense { ProviderMark(providerID: value.window.providerId, size: 24) }
@@ -227,11 +252,14 @@ private struct WidgetWindow: View {
                             .contentTransition(.numericText())
                     }
                 }
-                if dense {
-                    Text(value.number)
-                        .font(.system(.headline, design: .rounded, weight: .semibold))
-                        .lineLimit(1).minimumScaleFactor(0.6).monospacedDigit()
-                        .foregroundStyle(QuotaVisualState(value).color(for: scheme))
+                HStack {
+                    if dense {
+                        Text(value.number)
+                            .font(.system(.headline, design: .rounded, weight: .semibold))
+                            .lineLimit(1).minimumScaleFactor(0.6).monospacedDigit()
+                            .foregroundStyle(QuotaVisualState(value).color(for: scheme))
+                    }
+                    ResetCountdown(deadline: value.countdownDeadline)
                 }
                 if value.visibleBps != nil {
                     QuotaStyledProgress(value: value, style: style, height: dense ? 3 : nil)
@@ -271,6 +299,7 @@ private struct WidgetTile: View {
                 Text(value.window.shortDisplayName).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 if value.visibleBps != nil { QuotaStyledProgress(value: value, style: style, height: 4) }
             }
+            ResetCountdown(deadline: value.countdownDeadline)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -309,6 +338,8 @@ public struct ActivityDisplaySemantics: Sendable, Equatable {
     public let visualState: ActivityQuotaVisualState
     public let remainingBps: Int?
 
+    public let countdownDeadline: Date?
+
     public init(remainingBps: Int?, displayState: String, observedAt: Int64?, staleAt: Int64?, resetsAt: Int64?, endsAt: Int64, now: Int64, systemIsStale: Bool = false) {
         if now >= endsAt || displayState == "systemEnded" {
             number = Self.number(remainingBps, displayState: displayState); status = L("widget.activity.systemEnded"); symbol = "stopwatch.fill"; visualState = .ended; self.remainingBps = nil
@@ -345,6 +376,9 @@ public struct ActivityDisplaySemantics: Sendable, Equatable {
                 symbol = "gauge.with.dots.needle.33percent"; visualState = .normal
             }
         }
+        if let resetsAt, resetsAt > now, [.normal, .low, .exhausted].contains(visualState) {
+            countdownDeadline = Date(timeIntervalSince1970: Double(resetsAt))
+        } else { countdownDeadline = nil }
     }
 
     private static func number(_ remainingBps: Int?, displayState: String) -> String {
@@ -766,6 +800,8 @@ public struct ActivityStatusPresentation: Sendable, Equatable {
     public let visualState: ActivityQuotaVisualState
     public let remainingBps: Int?
 
+    public let countdownDeadline: Date?
+
     public init(
         state: QuotaActivityAttributes.ContentState,
         endsAt: Int64,
@@ -782,6 +818,7 @@ public struct ActivityStatusPresentation: Sendable, Equatable {
             now: now,
             systemIsStale: systemIsStale
         )
+        countdownDeadline = semantics.countdownDeadline
         number = semantics.number
         status = semantics.status
         symbol = semantics.symbol
@@ -977,7 +1014,9 @@ public struct AmmoLiveActivity: Widget {
                             Label(presentation.status, systemImage: presentation.symbol)
                                 .lineLimit(1)
                             Spacer(minLength: 8)
-                            if let observedAt = context.state.observedAt {
+                            if let deadline = presentation.countdownDeadline {
+                                ResetCountdown(deadline: deadline)
+                            } else if let observedAt = context.state.observedAt {
                                 Text(L("widget.activity.observed.short", Date(timeIntervalSince1970: Double(observedAt)).formatted(date: .omitted, time: .shortened)))
                                     .lineLimit(1)
                             }
@@ -1043,7 +1082,9 @@ private struct ActivityQuotaView: View {
             HStack {
                 Label(presentation.status, systemImage: presentation.symbol)
                 Spacer()
-                if let observedAt = state.observedAt {
+                if let deadline = presentation.countdownDeadline {
+                    ResetCountdown(deadline: deadline)
+                } else if let observedAt = state.observedAt {
                     Text(L("widget.activity.observed.short", Date(timeIntervalSince1970: Double(observedAt)).formatted(date: .omitted, time: .shortened)))
                 }
             }.font(.caption2).foregroundStyle(presentation.visualState.color(for: scheme)).lineLimit(1)

@@ -161,6 +161,29 @@ final class ResetReminderCoordinatorTests: XCTestCase {
         XCTFail("Suspension point was not reached")
         throw CocoaError(.featureUnsupported)
     }
+    func testAtResetAndProviderExclusionsSurviveRestartAndCancelOffline() async throws {
+        let legacy = try JSONDecoder().decode(ResetReminderSettings.self, from: Data(#"{"enabled":true,"leadMinutes":15}"#.utf8))
+        XCTAssertTrue(legacy.includes("codex"))
+        let client = ReminderClient(), storage = ReminderMemory()
+        let coordinator = await configured(client, storage: storage)
+        let snapshot = try resetSnapshot()
+        await coordinator.setLeadMinutes(0, now: resetNow)
+        await coordinator.reconcile(snapshot: snapshot, verified: true, now: resetNow)
+        let request = try XCTUnwrap(client.pending.values.first)
+        XCTAssertEqual(request.fireAt, request.resetsAt)
+        await coordinator.reconcile(snapshot: nil, verified: false, now: resetNow)
+        await coordinator.setProvider("codex", enabled: false, now: resetNow)
+        XCTAssertTrue(client.pending.isEmpty)
+        let restored = ResetReminderCoordinator(storage: storage, client: client, clock: { resetNow })
+        XCTAssertEqual(restored.settings.leadMinutes, 0)
+        XCTAssertFalse(restored.settings.includes("codex"))
+        XCTAssertTrue(restored.settings.includes("claude"))
+        await restored.reconcile(snapshot: snapshot, verified: true, now: resetNow)
+        XCTAssertTrue(client.pending.isEmpty)
+        await restored.setProvider("codex", enabled: true, now: resetNow)
+        XCTAssertEqual(client.pending.count, 1)
+    }
+
     func testOfflineRetainsForecastAuthoritativeRemovalCancelsAndPrefixIsScoped() async throws {
         let client = ReminderClient(); let coordinator = await configured(client)
         await coordinator.reconcile(snapshot: try resetSnapshot(), verified: true, now: resetNow)

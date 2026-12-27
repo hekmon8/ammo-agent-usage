@@ -202,7 +202,12 @@ public struct BillingMetricDetails: View {
                 Text(L("billing.github.semanticsNote")).font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if value.window.window.resetsAt != nil { ResetLabel(value) }
+            if let reset = value.window.window.resetsAt.flatMap(QuotaRules.date), value.state != .locked {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L("phone.quota.resetsAt", reset.formatted(date: .abbreviated, time: .shortened)))
+                    ResetLabel(value).font(.caption).foregroundStyle(.secondary)
+                }
+            }
             if ["vercel", "cloudflare", "replit", "github-actions"].contains(value.window.providerId) {
                 Text(scopeNote).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }

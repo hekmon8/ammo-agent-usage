@@ -60,7 +60,9 @@ public struct ActivityGroupCardView: View {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Label(presentation.status, systemImage: presentation.symbol).lineLimit(2)
                             Spacer(minLength: 0)
-                            if options.showObservationTime, let observedAt = row?.observedAt {
+                            if let deadline = presentation.countdownDeadline {
+                                ResetCountdown(deadline: deadline)
+                            } else if options.showObservationTime, let observedAt = row?.observedAt {
                                 Text(L("widget.activity.observed.short", Date(timeIntervalSince1970: Double(observedAt)).formatted(date: .omitted, time: .shortened)))
                                     .lineLimit(1)
                             }

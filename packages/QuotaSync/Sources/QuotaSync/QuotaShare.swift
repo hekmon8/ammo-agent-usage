@@ -119,6 +119,19 @@ public struct ShareWindow: Codable, Sendable {
         self.durationSeconds = durationSeconds
     }
 
+    public func title(providerID: String) -> String {
+        if let displayName, !displayName.isEmpty { return displayName }
+        guard let unit = QuotaWindow.Unit(rawValue: unit) else { return L("quota.label.quota") }
+        return QuotaWindow.shortDisplayName(providerID: providerID, quotaKey: quotaKey, unit: unit,
+                                            windowDurationSeconds: durationSeconds)
+    }
+
+    public func resetDescription(now: Date) -> String? {
+        guard let reset = resetsAt.flatMap(QuotaRules.date),
+              reset > now || observedAt.flatMap(QuotaRules.date).map({ $0 < reset }) == true else { return nil }
+        return QuotaWindow.resetDescription(until: reset, now: now)
+    }
+
     /// Call only after selecting the exact providerId AND accountId on the writer.
     public init(_ window: QuotaWindow) {
         self.init(quotaKey: window.quotaKey, unit: window.unit.rawValue, currency: window.currency,

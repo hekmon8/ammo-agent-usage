@@ -112,7 +112,8 @@ public struct QuotaQuery: Sendable {
                                 availability: window.availability.rawValue, quality: window.quality.rawValue,
                                 sourceMethod: window.sourceMethod.rawValue, fetchOutcome: window.fetchOutcome.rawValue,
                                 observedAt: window.observedAt, staleAt: window.staleAt, freshness: freshness.rawValue,
-                                resetsAt: window.window.resetsAt)
+                                resetsAt: window.window.resetsAt, durationSeconds: window.window.durationSeconds,
+                                displayName: window.shortDisplayName)
     }
 }
 
@@ -144,6 +145,8 @@ public struct WindowProjection: Codable, Sendable {
     public let currency: String?; public let value: QuotaValue
     public let availability, quality, sourceMethod, fetchOutcome: String
     public let observedAt, staleAt, freshness, resetsAt: String?
+    public let durationSeconds: Int?
+    public let displayName: String?
     public var isFresh: Bool { freshness == DisplayState.fresh.rawValue || freshness == DisplayState.low.rawValue || freshness == DisplayState.exhausted.rawValue || freshness == DisplayState.unlimited.rawValue }
 }
 public struct StatusProjection: Codable, Sendable { public let schemaVersion, scope, capturedAt: String; public let windows: [WindowProjection] }
