@@ -136,7 +136,10 @@ final class IslandDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
     private let model = MacModel()
     private let islandViewState = MacIslandViewState()
     private var fixtureMode = false
-    private var islandEnabled = true
+    private var islandEnabled: Bool {
+        get { UserDefaults.standard.bool(forKey: IslandPreferenceKeys.enabled) }
+        set { UserDefaults.standard.set(newValue, forKey: IslandPreferenceKeys.enabled) }
+    }
     private var overviewRows = 1
     private var hoverTask: Task<Void, Never>?
     private var frameAnimation: IslandFrameAnimation?
@@ -152,6 +155,7 @@ final class IslandDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
     private var terminationState = TerminationState.idle
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        UserDefaults.standard.register(defaults: [IslandPreferenceKeys.enabled: true])
         let args = CommandLine.arguments
         if let index = args.firstIndex(of: "--fixture"), args.indices.contains(index + 1) {
             fixtureMode = true
@@ -247,6 +251,7 @@ final class IslandDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
         return items
     }
     func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.items.first { $0.action == #selector(toggleIsland) }?.state = islandEnabled ? .on : .off
         guard !fixtureMode else { return }
         if let old = menu.item(withTag: 101) { menu.removeItem(old) }
         let shares = model.dashboardReceivedShares
@@ -484,20 +489,18 @@ final class IslandDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
         NotificationCenter.default.addObserver(self, selector: #selector(panelOcclusionChanged(_:)), name: NSWindow.didChangeOcclusionStateNotification, object: p)
         synchronizeOverviewSelection()
         reposition()
-        p.orderFrontRegardless()
-        panelOccluded = false
-        updateMotionAvailability()
     }
     @objc private func reposition() { reposition(animated: false) }
     private func reposition(on screens: [NSScreen] = NSScreen.screens, animated: Bool, from previousState: IslandPresentationState? = nil) {
-        let selected = fixtureMode ? nil : UserDefaults.standard.string(forKey: "islandDisplayID")
-        let preferred = screens.first { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.stringValue == selected }
-        guard let screen = preferred ?? NSScreen.main ?? screens.first, let panel else { return }
-        let camera: CGRect?
-        if screen.safeAreaInsets.top > 0, let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea, right.minX > left.maxX {
-            camera = CGRect(x: left.maxX, y: screen.frame.maxY - screen.safeAreaInsets.top, width: right.minX - left.maxX, height: screen.safeAreaInsets.top)
-        } else { camera = nil }
-        let cameraSize = camera.map(\.size)
+        guard let panel else { return }
+        guard islandEnabled, !sleeping,
+              let screen = screens.first(where: { $0.safeAreaInsets.top > 0 }),
+              let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea,
+              right.minX > left.maxX else {
+            hideIsland()
+            return
+        }
+        let cameraSize = CGSize(width: right.minX - left.maxX, height: screen.safeAreaInsets.top)
         let state = islandViewState.interaction.presentation
         let slotCount = UserDefaults.standard.object(forKey: IslandPreferenceKeys.visibleSlotCount) as? Int ?? 2
         let metrics = IslandLayoutMetrics.metrics(
@@ -511,13 +514,13 @@ final class IslandDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
         let frame = IslandPlacement.topCenteredFrame(
             screen: screen.frame,
             visible: screen.visibleFrame,
-            safeAreaTop: camera == nil ? screen.safeAreaInsets.top : 0,
+            safeAreaTop: screen.safeAreaInsets.top,
             size: metrics.size,
-            attachesToScreenTop: camera != nil
+            attachesToScreenTop: true
         )
         islandViewState.cameraSize = cameraSize
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        if animated && !reduceMotion {
+        if animated && panel.isVisible && !reduceMotion {
             frameAnimation?.stop()
             frameCompletionTask?.cancel()
             resizing = true
@@ -547,6 +550,10 @@ final class IslandDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
             frameCompletionTask = nil
             resizing = false
             panel.setFrame(frame, display: true)
+            if !panel.isVisible {
+                panel.orderFrontRegardless()
+                panelOccluded = !panel.occlusionState.contains(.visible)
+            }
             updateMotionAvailability()
         }
     }
@@ -607,7 +614,6 @@ final class IslandDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
             if woke { self.sleeping = false }
             self.reposition()
             if woke {
-                if self.islandEnabled { self.panel?.orderFrontRegardless() }
                 Task { await self.model.suspend(false) }
             }
             self.updateMotionAvailability()
@@ -619,8 +625,7 @@ final class IslandDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
         let willSleep = name == NSWorkspace.willSleepNotification
         Task { @MainActor [weak self] in
             guard let self else { return }
-            self.sleeping = willSleep
-            if willSleep { self.hideIsland() }
+            if willSleep { self.sleeping = true }
             self.reposition()
             if willSleep { Task { await self.model.suspend(true) } }
             self.updateMotionAvailability()
@@ -686,7 +691,12 @@ final class IslandDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
     }
     /// Synthetic-data-only integration check for native tracking through resize.
     private func runHoverSmoke() async {
-        guard let panel, let original = CGEvent(source: nil)?.location,
+        guard let panel, panel.isVisible else {
+            print("SKIP: hover requires an enabled island on a notched display")
+            NSApp.terminate(nil)
+            return
+        }
+        guard let original = CGEvent(source: nil)?.location,
               let main = NSScreen.screens.first else { return }
         func check(_ condition: Bool, _ message: String) {
             guard condition else {
@@ -746,6 +756,7 @@ final class IslandDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
         if dashboard == nil { performStatusMenuAction(#selector(openDashboard)) }
         await settle()
         guard let first = dashboard else { check(false, "menu must open dashboard"); return }
+        let islandWasVisible = panel?.isVisible == true
         check(first.isVisible && NSApp.activationPolicy() == .regular, "dashboard must be visible and in Dock")
         openDashboard()
         check(dashboard === first, "repeated open must reuse window")
@@ -763,7 +774,7 @@ final class IslandDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
         first.performClose(nil)
         await settle()
         check(dashboard == nil && NSApp.activationPolicy() == .accessory, "close returns to island-only mode")
-        check(panel?.isVisible == true, "closing dashboard must preserve island")
+        check(panel?.isVisible == islandWasVisible, "closing dashboard must preserve island visibility")
         // hasVisibleWindows is true for the island even when the dashboard is closed.
         _ = applicationShouldHandleReopen(NSApp, hasVisibleWindows: true)
         await settle()
@@ -810,12 +821,14 @@ final class IslandDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
               pendingSmokeNotifications.isEmpty else { return }
         if fixtureMode {
             let screens = NSScreen.screens
+            let notch = screens.first { $0.safeAreaInsets.top > 0 }
+            let shouldShow = islandEnabled && notch != nil
+            precondition(panel?.isVisible == shouldShow, "Wake must respect the display and the saved preference")
             let flatScreens = screens.filter { $0.safeAreaInsets.top == 0 }
             reposition(on: flatScreens, animated: false)
             precondition(panel?.isVisible == false, "A display without a notch must not get a floating island")
             reposition(on: flatScreens + screens.filter { $0.safeAreaInsets.top > 0 }, animated: false)
-            let notch = screens.first { $0.safeAreaInsets.top > 0 }
-            precondition(panel?.isVisible == (islandEnabled && notch != nil))
+            precondition(panel?.isVisible == shouldShow)
             if islandEnabled, let notch { precondition(panel?.screen == notch) }
         }
         openDashboard()
@@ -826,12 +839,9 @@ final class IslandDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
     }
     @objc private func showPreferences() {
         guard !fixtureMode else { return }
-        let screens = NSScreen.screens
-        let selected = UserDefaults.standard.string(forKey: "islandDisplayID")
-        let display = NSPopUpButton(frame: NSRect(x: 0, y: 316, width: 340, height: 26))
-        display.addItem(withTitle: L("island.prefs.followMainDisplay"))
-        for screen in screens { display.addItem(withTitle: screen.localizedName) }
-        if let index = screens.firstIndex(where: { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.stringValue == selected }) { display.selectItem(at: index + 1) }
+        let display = NSButton(checkboxWithTitle: L("island.menu.toggleIsland"), target: nil, action: nil)
+        display.frame = NSRect(x: 0, y: 316, width: 340, height: 24)
+        display.state = islandEnabled ? .on : .off
         let login = NSButton(checkboxWithTitle: L("island.prefs.launchAtLogin"), target: nil, action: nil)
         login.frame = NSRect(x: 0, y: 0, width: 340, height: 24)
         let service = SMAppService.mainApp
@@ -903,10 +913,7 @@ final class IslandDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
            let interval = CollectorRefreshInterval(rawValue: minutes) {
             model.setRefreshInterval(interval)
         }
-        let index = display.indexOfSelectedItem - 1
-        if screens.indices.contains(index), let id = screens[index].deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
-            UserDefaults.standard.set(id.stringValue, forKey: "islandDisplayID")
-        } else { UserDefaults.standard.removeObject(forKey: "islandDisplayID") }
+        islandEnabled = display.state == .on
         for (key, picker) in [
             (IslandPreferenceKeys.leftWindowID, left),
             (IslandPreferenceKeys.rightWindowID, right),
@@ -933,17 +940,8 @@ final class IslandDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
         }
     }
     @objc private func toggleIsland() {
-        islandEnabled = panel?.isVisible != true
-        if !islandEnabled {
-            hideIsland()
-        } else {
-            sleeping = false
-            panelOccluded = false
-            islandViewState.interaction = IslandInteractionState()
-            reposition()
-            panel?.orderFrontRegardless()
-            updateMotionAvailability()
-        }
+        islandEnabled.toggle()
+        reposition()
     }
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {

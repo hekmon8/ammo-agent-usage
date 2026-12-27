@@ -188,6 +188,7 @@ private struct MCPCopyButton: View {
 }
 
 struct IslandAppearanceCard: View {
+    @AppStorage(IslandPreferenceKeys.enabled) private var isIslandEnabled = true
     @AppStorage(QuotaAppearanceKeys.displayStyle) private var style = QuotaDisplayStyle.calibrated.rawValue
     @AppStorage(QuotaAppearanceKeys.edgeMotion) private var edgeMotion = true
 
@@ -196,33 +197,41 @@ struct IslandAppearanceCard: View {
             Text(L("settings.island.appearanceTitle")).studioType(.section)
             Text(L("settings.island.appearanceHelp"))
                 .studioType(.caption).foregroundStyle(.secondary)
-            HStack(spacing: 12) {
-                ForEach(QuotaDisplayStyle.allCases) { option in
-                    Button { style = option.rawValue } label: {
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack {
-                                Text(option.title).studioType(.section)
-                                Spacer()
-                                Image(systemName: style == option.rawValue ? "checkmark.circle.fill" : "circle")
+            Toggle(L("island.menu.toggleIsland"), isOn: $isIslandEnabled)
+            if isIslandEnabled {
+                HStack(spacing: 12) {
+                    ForEach(QuotaDisplayStyle.allCases) { option in
+                        Button { style = option.rawValue } label: {
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack {
+                                    Text(option.title).studioType(.section)
+                                    Spacer()
+                                    Image(systemName: style == option.rawValue ? "checkmark.circle.fill" : "circle")
+                                }
+                                Text(description(option)).studioType(.caption).foregroundStyle(.secondary)
+                                preview(option).frame(height: 42).accessibilityHidden(true)
                             }
-                            Text(description(option)).studioType(.caption).foregroundStyle(.secondary)
-                            preview(option).frame(height: 42).accessibilityHidden(true)
-                        }
-                        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(style == option.rawValue ? Color.accentColor.opacity(0.12) : Color.secondary.opacity(0.05),
-                                    in: RoundedRectangle(cornerRadius: 14))
-                        .studioSurface(radius: 8)
-                    }.buttonStyle(.plain)
-                        .accessibilityAddTraits(style == option.rawValue ? .isSelected : [])
+                            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                            .background(style == option.rawValue ? Color.accentColor.opacity(0.12) : Color.secondary.opacity(0.05),
+                                        in: RoundedRectangle(cornerRadius: 14))
+                            .studioSurface(radius: 8)
+                        }.buttonStyle(.plain)
+                            .accessibilityAddTraits(style == option.rawValue ? .isSelected : [])
+                    }
                 }
+                Toggle(L("settings.island.edgeGlowToggle"), isOn: $edgeMotion)
+                Text(L("settings.island.autoCollapseHelp"))
+                    .studioType(.caption).foregroundStyle(.secondary)
             }
-            Toggle(L("settings.island.edgeGlowToggle"), isOn: $edgeMotion)
-            Text(L("settings.island.autoCollapseHelp"))
-                .studioType(.caption).foregroundStyle(.secondary)
-        }.padding(20).studioSurface(radius: 11).studioType(.body).buttonStyle(StudioRaisedButtonStyle())
-            .onChange(of: style) { _, _ in
-                NotificationCenter.default.post(name: QuotaAppearanceKeys.islandLayoutChanged, object: nil)
-            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(20).studioSurface(radius: 11).studioType(.body).buttonStyle(StudioRaisedButtonStyle())
+        .onChange(of: isIslandEnabled) { _, _ in
+            NotificationCenter.default.post(name: QuotaAppearanceKeys.islandLayoutChanged, object: nil)
+        }
+        .onChange(of: style) { _, _ in
+            NotificationCenter.default.post(name: QuotaAppearanceKeys.islandLayoutChanged, object: nil)
+        }
     }
 
     private func description(_ style: QuotaDisplayStyle) -> String {
