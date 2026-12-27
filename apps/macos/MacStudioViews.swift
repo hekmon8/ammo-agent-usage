@@ -929,6 +929,7 @@ struct MacStudioDashboard: View {
     private func overviewWorkspace(_ values: [QuotaPresentation], now: Date) -> some View {
         let groups = QuotaAccountGroup.grouped(values)
         let shares = fixture == nil ? model.dashboardReceivedShares : []
+        let sent = fixture == nil ? model.outgoingShares : []
         let canRefreshShares = fixture == nil && (!model.receivedClaims.isEmpty || !model.receivedGrants.isEmpty)
         let latestObservation = values.compactMap { $0.window.observedAt.flatMap(QuotaRules.date) }.max()
         return ScrollView {
@@ -982,6 +983,22 @@ struct MacStudioDashboard: View {
                         .foregroundStyle(PaperInk(scheme).muted)
                 }
 
+                if !sent.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(L("mac.share.sentTitle")).studioType(.section)
+                        ForEach(sent, id: \.shareId) { share in
+                            StudioDivider()
+                            SentShareRow(model: model, share: share)
+                        }
+                        if !model.shareMessage.isEmpty {
+                            Text(model.shareMessage.text).studioType(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(StudioRaisedButtonStyle())
+                    .padding(16)
+                    .studioSurface(radius: 14)
+                }
+
                 if fixture == nil, !values.isEmpty, !model.connected || values.contains(where: \.isHistorical) {
                     HStack(spacing: 14) {
                         Image(systemName: "clock.badge.exclamationmark")
@@ -1005,7 +1022,7 @@ struct MacStudioDashboard: View {
                 }
 
                 if values.isEmpty {
-                    if shares.isEmpty {
+                    if shares.isEmpty && sent.isEmpty {
                         EmptyState()
                             .frame(maxWidth: .infinity, minHeight: 330)
                             .studioSurface(radius: 18)

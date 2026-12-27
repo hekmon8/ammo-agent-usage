@@ -482,6 +482,9 @@ final class MacModel: ObservableObject {
     @Published private(set) var shareInvitation: (link: String, id: String, expiresAt: Date)?
     @Published private(set) var shareBusy = false
     @Published var shareMessage = LocalizedStatus.empty
+    private var sharePoll: Task<Void, Never>?
+    private var awaitingFirstProjection: Set<String> = []
+    private var sharePollUntil = Date.distantPast
     private var shareWriter: ShareWriter?
     private var shareGeneration = UUID()
     @Published private(set) var receivedClaims: [ShareClaim] = []
@@ -571,6 +574,7 @@ final class MacModel: ObservableObject {
             ?? StoredReceivedShares(claims: [], grants: [])
         receivedClaims = received.claims
         receivedGrants = received.grants
+        watchShareApprovals()
         Task { await refreshReceivedShares(reconcileMCP: true) }
         snapshot = try? AtomicSnapshotReader(directory: directory).latest(); onChange?()
         if iCloudEnabled, let snapshot { uploadICloud(snapshot) }
@@ -1948,6 +1952,52 @@ final class MacModel: ObservableObject {
         shareInvitation = nil
     }
 
+    var outgoingShares: [ShareRecord] {
+        shares.filter { $0.state == "claimed" } + shares.filter { $0.state == "pending" || $0.state == "approved" }
+    }
+
+    var awaitingClaim: Bool {
+        shareInvitation != nil || shares.contains { $0.state == "pending" }
+    }
+
+    private var needsSharePoll: Bool {
+        awaitingClaim || !receivedClaims.isEmpty || !awaitingFirstProjection.isEmpty
+    }
+
+    // Bound retries for abandoned claims. Opening the dashboard starts another window.
+    func watchShareApprovals() {
+        guard needsSharePoll else { return }
+        sharePollUntil = Date().addingTimeInterval(600)
+        guard sharePoll == nil else { return }
+        sharePoll = Task { [weak self] in
+            defer { self?.sharePoll = nil }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(10)) } catch { return }
+                guard let self, Date() < self.sharePollUntil, self.needsSharePoll else { return }
+                guard !self.sleeping else { continue }
+                await self.checkShareApprovals()
+            }
+        }
+    }
+
+    func checkShareApprovals() async {
+        if awaitingClaim, canShare, !shareBusy, let shareWriter {
+            // Background reads must not republish quotas or revoke orphaned accounts.
+            let generation = shareGeneration
+            shareBusy = true
+            defer { shareBusy = false }
+            if let records = try? await shareWriter.list(), generation == shareGeneration, canShare {
+                shares = records
+                if let id = shareInvitation?.id, records.contains(where: { $0.shareId == id && $0.state != "pending" }) {
+                    clearShareInvitation()
+                }
+            }
+        }
+        if !receivedClaims.isEmpty || !awaitingFirstProjection.isEmpty {
+            await refreshReceivedShares(approvalsOnly: true)
+        }
+    }
+
     func refreshShares() async {
         guard !shareBusy, let shareWriter, !rotationPending else { return }
         shareBusy = true
@@ -1964,6 +2014,7 @@ final class MacModel: ObservableObject {
             for share in orphaned { try await shareWriter.revoke(shareId: share.shareId) }
             if !orphaned.isEmpty { records = try await shareWriter.list() }
             shares = records
+            watchShareApprovals()
             shareMessage = LocalizedStatus(orphaned.isEmpty ? "mac.share.loaded" : "mac.share.orphansRevoked")
             if let snapshot { await publishShares(snapshot) }
         } catch {
@@ -1985,6 +2036,7 @@ final class MacModel: ObservableObject {
                 accountId: connection.accountID, label: connection.accountAlias)
             // Only the QR/link contains the one-time secret, never the projection.
             shareInvitation = (try invitation.encodedURL().absoluteString, invitation.shareId, expiresAt)
+            watchShareApprovals()
             shareMessage = LocalizedStatus("mac.share.inviteReady")
             do { shares = try await shareWriter.list() }
             catch { shareMessage = LocalizedStatus("mac.share.loadFailed") }
@@ -1994,13 +2046,14 @@ final class MacModel: ObservableObject {
 
     func approveShare(_ share: ShareRecord) async {
         guard !shareBusy, canShare, let shareWriter, share.state == "claimed",
-              let claimID = share.claimId, let code = share.verificationCode else { return }
-        let alert = NSAlert()
-        alert.messageText = L("mac.share.approveTitle")
-        alert.informativeText = L("mac.share.approveInfo", share.recipientName ?? "", code)
-        alert.addButton(withTitle: L("mac.share.approveButton"))
-        alert.addButton(withTitle: L("mac.action.cancel"))
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+              let claimID = share.claimId, !claimID.isEmpty,
+              let code = share.verificationCode, !code.isEmpty,
+              shares.contains(where: { $0.shareId == share.shareId && $0.state == "claimed" &&
+                  $0.claimId == claimID && $0.verificationCode == code }),
+              connectionConfiguration?.connections.contains(where: {
+                  $0.id == share.connectionId && $0.providerID == share.providerId &&
+                  $0.accountID == share.accountId && $0.isEnabled
+              }) == true else { return }
         shareBusy = true
         defer { shareBusy = false }
         do {
@@ -2128,11 +2181,17 @@ final class MacModel: ObservableObject {
             try vault.save(JSONEncoder().encode(StoredReceivedShares(claims: next, grants: receivedGrants)),
                            account: "received-shares")
             receivedClaims = next
+            watchShareApprovals()
             receivingMessage = LocalizedStatus("mac.share.claimPending")
         } catch { receivingMessage = LocalizedStatus("mac.share.claimFailed") }
     }
 
-    func refreshReceivedShares(reconcileMCP: Bool = false) async {
+    func refreshReceivedShares(
+        reconcileMCP: Bool = false, approvalsOnly: Bool = false,
+        result: (ShareClaim) async throws -> ShareGrant? = ShareRecipient.result,
+        projection: (ShareGrant) async throws -> ShareProjection = ShareRecipient.projection,
+        persist: ((Data) throws -> Void)? = nil
+    ) async {
         guard !receivingBusy else { return }
         receivingBusy = true
         defer { receivingBusy = false }
@@ -2140,7 +2199,7 @@ final class MacModel: ObservableObject {
         let previousGrantCount = receivedGrants.count
         for claim in receivedClaims {
             do {
-                guard let grant = try await ShareRecipient.result(claim: claim) else { continue }
+                guard let grant = try await result(claim) else { continue }
                 let nextGrants = receivedGrants.contains(where: {
                     receivedKey(endpoint: $0.endpoint, shareID: $0.shareId) ==
                         receivedKey(endpoint: grant.endpoint, shareID: grant.shareId)
@@ -2149,21 +2208,31 @@ final class MacModel: ObservableObject {
                     receivedKey(endpoint: $0.endpoint, shareID: $0.shareId) !=
                         receivedKey(endpoint: claim.endpoint, shareID: claim.shareId)
                 }
-                try vault.save(JSONEncoder().encode(StoredReceivedShares(claims: nextClaims, grants: nextGrants)),
-                               account: "received-shares")
+                let data = try JSONEncoder().encode(StoredReceivedShares(claims: nextClaims, grants: nextGrants))
+                if let persist { try persist(data) }
+                else { try vault.save(data, account: "received-shares") }
                 receivedGrants = nextGrants
                 receivedClaims = nextClaims
-                receivingMessage = LocalizedStatus("mac.share.grantReady")
             } catch { failures = true }
+        }
+        // Grant delivery can beat the first projection upload. Retry only those new grants.
+        for grant in receivedGrants.dropFirst(previousGrantCount) {
+            awaitingFirstProjection.insert(receivedKey(endpoint: grant.endpoint, shareID: grant.shareId))
         }
         for grant in receivedGrants {
             let key = receivedKey(endpoint: grant.endpoint, shareID: grant.shareId)
-            do { receivedProjections[key] = try await ShareRecipient.projection(grant: grant) }
-            catch {
+            if approvalsOnly && !awaitingFirstProjection.contains(key) { continue }
+            do {
+                receivedProjections[key] = try await projection(grant)
+                if awaitingFirstProjection.remove(key) != nil {
+                    receivingMessage = LocalizedStatus("mac.share.grantReady")
+                }
+            } catch {
                 receivedProjections.removeValue(forKey: key)
                 failures = true
             }
         }
+        if previousGrantCount < receivedGrants.count, !awaitingFirstProjection.isEmpty { watchShareApprovals() }
         if failures { receivingMessage = LocalizedStatus("mac.share.receiveFailed") }
         if mcpIncludesReceivedShares, reconcileMCP || previousGrantCount != receivedGrants.count {
             mcpReceivedSharesNeedSync = true
@@ -2213,6 +2282,7 @@ final class MacModel: ObservableObject {
             receivedClaims = claims
             receivedGrants = grants
             receivedProjections.removeValue(forKey: key)
+            awaitingFirstProjection.remove(key)
             receivingMessage = LocalizedStatus("mac.share.removedLocal")
         } catch { receivingMessage = LocalizedStatus("mac.share.receiveFailed") }
     }

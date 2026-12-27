@@ -124,7 +124,7 @@ private final class IslandFrameAnimation: NSAnimation {
 }
 
 @MainActor
-final class IslandDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+final class IslandDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate, NSMenuDelegate {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         notification.request.identifier.hasPrefix(ResetReminderPolicy.prefix) ? [.banner, .list, .sound] : []
     }
@@ -227,6 +227,7 @@ final class IslandDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
     /// embedded quota rows must not outlive the language or data they render.
     private func makeStatusMenu() -> NSMenu {
         let items = NSMenu()
+        items.delegate = self
         let quotaList = NSMenuItem()
         let hosting = NSHostingView(rootView: StatusMenuQuotaSection(
             model: model,
@@ -245,6 +246,39 @@ final class IslandDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
         items.addItem(withTitle: L("island.menu.quit"), action: #selector(quit), keyEquivalent: "q").target = self
         return items
     }
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard !fixtureMode else { return }
+        if let old = menu.item(withTag: 101) { menu.removeItem(old) }
+        let shares = model.dashboardReceivedShares
+        guard !shares.isEmpty else { return }
+        let item = NSMenuItem(title: L("mac.share.receivedTitle"), action: nil, keyEquivalent: "")
+        item.tag = 101
+        item.submenu = Self.receivedMenu(shares, now: Date())
+        menu.insertItem(item, at: 1)
+    }
+
+    static func receivedMenu(_ shares: [ReceivedShareOverviewItem], now: Date) -> NSMenu {
+        let menu = NSMenu()
+        for share in shares {
+            if !menu.items.isEmpty { menu.addItem(.separator()) }
+            menu.addItem(.sectionHeader(title: share.sourceLabel + " · " + share.readOnlyLabel))
+            switch share.kind {
+            case .quota(let providerID, let windows, _):
+                for window in windows {
+                    let row = ReceivedQuotaRow(window: window, now: now)
+                    let title = [ProviderCatalog.identity(for: providerID).displayName, window.title(providerID: providerID)]
+                        + row.values + [row.status, window.resetDescription(now: now)].compactMap { $0 }
+                    menu.addItem(withTitle: title.joined(separator: " · "), action: nil, keyEquivalent: "")
+                }
+            case .waitingForValues:
+                menu.addItem(withTitle: L("mac.share.waitingValues"), action: nil, keyEquivalent: "")
+            case .pendingApproval:
+                menu.addItem(withTitle: L("mac.share.awaitingApproval"), action: nil, keyEquivalent: "")
+            }
+        }
+        return menu
+    }
+
     /// The quota list sits at the top of the menu, so smoke checks resolve
     /// actions by selector instead of a hard-coded item index.
     private func performStatusMenuAction(_ selector: Selector) {
@@ -281,6 +315,7 @@ final class IslandDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
     }
     @objc private func closeMenuProviderPicker(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === menuProviderPicker else { return }
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: window)
         NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: window)
         window.contentView = nil
         menuProviderPicker = nil
@@ -927,6 +962,12 @@ final class IslandDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
         }
         return true
     }
+    @objc private func dashboardBecameKey(_ notification: Notification) {
+        guard !fixtureMode else { return }
+        model.watchShareApprovals()
+        Task { await model.checkShareApprovals() }
+    }
+
     @objc func openDashboard() {
         transition(.collapse)
         NSApp.setActivationPolicy(.regular)
@@ -945,11 +986,13 @@ final class IslandDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
         window.contentMinSize = NSSize(width: 820, height: 560)
         window.contentView = NSHostingView(rootView: content); window.center()
         dashboard = window
+        NotificationCenter.default.addObserver(self, selector: #selector(dashboardBecameKey(_:)), name: NSWindow.didBecomeKeyNotification, object: window)
         NotificationCenter.default.addObserver(self, selector: #selector(closeDashboard(_:)), name: NSWindow.willCloseNotification, object: window)
         window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
     }
     @objc private func closeDashboard(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === dashboard else { return }
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: window)
         NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: window)
         window.contentView = nil
         dashboard = nil

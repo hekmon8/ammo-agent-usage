@@ -689,6 +689,8 @@
 "settings.workbuddy.localHelp" = "Uses the existing WorkBuddy desktop sign-in on this Mac to query the remaining credits of every resource package — nothing to type. Every refresh re-reads the latest sign-in, so tokens WorkBuddy renews are picked up automatically. If the sign-in has expired, it resumes after the next time you open WorkBuddy. Not signed in yet? Open the WorkBuddy app and sign in, then click Connect here.";
 "mac.share.title" = "Quota sharing";
 "mac.share.manage" = "Manage sharing";
+"mac.share.awaitingApproval" = "Waiting for approval";
+"mac.share.sentTitle" = "Sent shares";
 "mac.share.receivedTitle" = "Shared with me";
 "mac.share.fromSource" = "Shared from %@";
 "mac.share.manageReceived" = "Manage";
@@ -708,8 +710,7 @@
 "mac.share.state.approved" = "Sharing";
 "mac.share.state.expired" = "Invitation expired";
 "mac.share.state.revoked" = "Revoked";
-"mac.share.approveTitle" = "Approve recipient";
-"mac.share.approveInfo" = "Confirm %@ is your recipient and their code matches %@ before approving.";
+"mac.share.verifyCode" = "Confirm matching code: %@";
 "mac.share.approveButton" = "Approve access";
 "mac.share.revoke" = "Revoke";
 "mac.share.close" = "Close";

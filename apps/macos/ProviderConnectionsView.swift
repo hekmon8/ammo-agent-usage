@@ -748,33 +748,10 @@ private struct MacAccountSharesView: View {
                         Text(L("mac.share.empty")).foregroundStyle(.secondary)
                     }
                     ForEach(records, id: \.shareId) { share in
-                        VStack(alignment: .leading, spacing: 9) {
-                            HStack {
-                                Text(share.label).fontWeight(.semibold)
-                                Spacer()
-                                Text(stateText(share.state)).foregroundStyle(.secondary)
-                            }
-                            if let recipient = share.recipientName {
-                                Text(recipient).font(.caption).foregroundStyle(.secondary)
-                            }
-                            if share.state == "claimed", let code = share.verificationCode {
-                                Text(code).font(.caption.monospaced()).textSelection(.enabled)
-                                Button(L("mac.share.approveButton")) {
-                                    Task { await model.approveShare(share) }
-                                }.disabled(model.shareBusy)
-                            }
-                            if share.state == "pending" {
-                                Text(L("mac.share.inviteDuration")).font(.caption).foregroundStyle(.secondary)
-                            }
-                            if share.state != "revoked" {
-                                Button(L("mac.share.revoke"), role: .destructive) {
-                                    Task { await model.revokeShare(share) }
-                                }.disabled(model.shareBusy)
-                            }
-                        }
-                        .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+                        SentShareRow(model: model, share: share)
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -783,6 +760,46 @@ private struct MacAccountSharesView: View {
         .studioType(.body).buttonStyle(StudioRaisedButtonStyle())
         .task { await model.refreshShares() }
         .onDisappear { model.clearShareInvitation() }
+    }
+}
+
+struct SentShareRow: View {
+    @ObservedObject var model: MacModel
+    let share: ShareRecord
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    if share.state == "claimed" {
+                        Circle().fill(.red).frame(width: 8, height: 8)
+                    }
+                    Text(share.label).fontWeight(.semibold).lineLimit(1)
+                    Text(stateText(share.state)).foregroundStyle(.secondary)
+                }
+                if share.state == "claimed", let code = share.verificationCode {
+                    Text(share.recipientName ?? "").lineLimit(1).truncationMode(.middle)
+                    Text(L("mac.share.verifyCode", code))
+                        .font(.callout.monospacedDigit().weight(.semibold)).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if let recipient = share.recipientName {
+                    Text(recipient).font(.caption).foregroundStyle(.secondary)
+                } else if share.state == "pending" {
+                    Text(L("mac.share.inviteDuration")).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+            if share.state == "claimed", share.verificationCode?.isEmpty == false, share.claimId?.isEmpty == false {
+                Button(L("mac.share.approveButton")) {
+                    Task { await model.approveShare(share) }
+                }.disabled(!model.canShare || model.shareBusy)
+            }
+            if share.state != "revoked" {
+                Button(L("mac.share.revoke"), role: .destructive) {
+                    Task { await model.revokeShare(share) }
+                }.disabled(model.shareBusy)
+            }
+        }
     }
 
     private func stateText(_ state: String) -> String {
