@@ -130,7 +130,10 @@ struct ReceivedSharesView: View {
                             Text(L("phone.shares.noWindows")).font(.caption).foregroundStyle(.secondary)
                         }
                         ForEach(projection.windows.indices, id: \.self) { index in
-                            shareWindow(projection.windows[index], offline: offlineIDs.contains(entry.id))
+                            TimelineView(.periodic(from: .now, by: 60)) { context in
+                                shareWindow(projection.windows[index], providerID: projection.providerId,
+                                            offline: offlineIDs.contains(entry.id), now: context.date)
+                            }
                         }
                     } else {
                         Label(L("phone.shares.loading"), systemImage: "arrow.clockwise")
@@ -184,13 +187,13 @@ struct ReceivedSharesView: View {
         }
     }
 
-    private func shareWindow(_ window: ShareWindow, offline: Bool) -> some View {
+    private func shareWindow(_ window: ShareWindow, providerID: String, offline: Bool, now: Date) -> some View {
         let stale = offline || window.fetchOutcome != "ok"
             || window.availability == "unavailable"
-            || window.staleAt.flatMap(shareDate).map { $0 <= .now } != false
+            || window.staleAt.flatMap(shareDate).map { $0 <= now } != false
         return VStack(alignment: .leading, spacing: 3) {
             HStack {
-                Text(window.quotaKey).font(.subheadline.weight(.medium))
+                Text(window.title(providerID: providerID)).font(.subheadline.weight(.medium))
                 Spacer()
                 if stale {
                     Text(L("phone.shares.stale")).font(.caption.weight(.semibold)).foregroundStyle(.orange)
@@ -211,9 +214,8 @@ struct ReceivedSharesView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            if let reset = window.resetsAt.flatMap(shareDate) {
-                (Text(L("phone.shares.resets") + " ") + Text(reset, style: .relative))
-                    .font(.caption).foregroundStyle(.secondary)
+            if let reset = window.resetDescription(now: now) {
+                Text(reset).font(.caption).foregroundStyle(.secondary)
             }
         }
         .padding(.vertical, 6)

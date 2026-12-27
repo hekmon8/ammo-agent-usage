@@ -12,6 +12,20 @@ import QuotaSync
 final class MacShareExperienceTests: XCTestCase {
     // MARK: - 1. Received shares overview mapping
 
+    func testReceivedResetCountdownStopsUntilNewObservation() throws {
+        let reset = try XCTUnwrap(QuotaRules.date("2026-12-26T02:00:00Z"))
+        func window(observed: String) -> ShareWindow {
+            ShareWindow(quotaKey: "primary", unit: "percent", currency: nil, availability: "available",
+                remainingBps: 5000, amount: nil, limit: nil, quality: "reported", fetchOutcome: "ok",
+                observedAt: observed, staleAt: nil, resetsAt: "2026-12-26T02:00:00Z", durationSeconds: 18000)
+        }
+        let previous = window(observed: "2026-12-26T01:00:00Z")
+        XCTAssertNotEqual(previous.title(providerID: "codex"), "primary")
+        XCTAssertEqual(previous.resetDescription(now: reset.addingTimeInterval(-60)), L("quota.reset.inMinutes", 1))
+        XCTAssertEqual(previous.resetDescription(now: reset), L("quota.reset.waitingForRefresh"))
+        XCTAssertNil(window(observed: "2026-12-26T02:00:00Z").resetDescription(now: reset))
+    }
+
     func testEmptyReceivedSharesProduceNoOverviewItems() {
         let model = MacModel.preview(receivedClaims: [], receivedGrants: [], receivedProjections: [:])
         XCTAssertTrue(model.dashboardReceivedShares.isEmpty)
@@ -126,7 +140,7 @@ final class MacShareExperienceTests: XCTestCase {
         let window = ShareWindow(
             quotaKey: "balance", unit: "money", currency: "USD", availability: "available",
             remainingBps: nil, amount: "18.50", limit: nil, quality: "reported", fetchOutcome: "ok",
-            observedAt: "2026-12-26T01:00:00Z", staleAt: "2026-12-26T02:00:00Z", resetsAt: nil,
+            observedAt: "2026-12-26T01:00:00Z", staleAt: "2026-12-26T02:00:00Z", resetsAt: "2026-12-26T03:00:00Z",
             displayName: "Balance"
         )
         let items = ReceivedShareOverviewItem.build(

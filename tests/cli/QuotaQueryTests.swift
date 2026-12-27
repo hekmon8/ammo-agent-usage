@@ -11,6 +11,15 @@ final class QuotaQueryTests: XCTestCase {
 
         let window = try query.get(windowId: "codex-primary")
 
+        XCTAssertEqual(window.durationSeconds, 18_000)
+        XCTAssertEqual(window.displayName, QuotaWindow.shortDisplayName(providerID: "codex", quotaKey: "primary",
+            unit: .percent, windowDurationSeconds: 18_000))
+        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(window)) as? [String: Any])
+        legacy.removeValue(forKey: "durationSeconds")
+        legacy.removeValue(forKey: "displayName")
+        let decoded = try JSONDecoder().decode(WindowProjection.self, from: JSONSerialization.data(withJSONObject: legacy))
+        XCTAssertNil(decoded.durationSeconds)
+        XCTAssertNil(decoded.displayName)
         XCTAssertEqual(window.freshness, "fresh")
         XCTAssertEqual(window.availability, "available")
         XCTAssertEqual(window.quality, "reported")

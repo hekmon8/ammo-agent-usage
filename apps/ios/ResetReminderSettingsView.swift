@@ -24,9 +24,19 @@ public struct ResetReminderSettingsView: View {
                 set: { minutes in Task { await coordinator.setLeadMinutes(minutes) } }
             )) {
                 ForEach(ResetReminderSettings.leadChoices, id: \.self) { minutes in
-                    Text(L("resetReminder.minutes", minutes)).tag(minutes)
+                    Text(minutes == 0 ? L("resetReminder.atReset") : L("resetReminder.minutes", minutes)).tag(minutes)
                 }
             }.disabled(!coordinator.settings.enabled)
+            if !coordinator.reminderProviderIDs.isEmpty {
+                DisclosureGroup(L("resetReminder.providers")) {
+                    ForEach(coordinator.reminderProviderIDs, id: \.self) { id in
+                        Toggle(ProviderCatalog.identity(for: id).displayName, isOn: Binding(
+                            get: { coordinator.settings.includes(id) },
+                            set: { enabled in Task { await coordinator.setProvider(id, enabled: enabled) } }
+                        ))
+                    }
+                }.disabled(!coordinator.settings.enabled)
+            }
             Text(coordinator.status.text).font(.caption).foregroundStyle(.secondary)
             Text(L("resetReminder.deviceScope")).font(.caption).foregroundStyle(.secondary)
             DisclosureGroup(L("resetReminder.details")) {

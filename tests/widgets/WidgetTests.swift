@@ -16,6 +16,18 @@ final class WidgetTests: XCTestCase {
         super.tearDown()
     }
 
+    func testActivityCountdownOnlyForCurrentFutureResets() {
+        func deadline(_ state: String, now: Int64 = 100) -> Date? {
+            ActivityDisplaySemantics(remainingBps: 900, displayState: state, observedAt: 90,
+                staleAt: 200, resetsAt: 150, endsAt: 300, now: now).countdownDeadline
+        }
+        XCTAssertEqual(deadline("low"), Date(timeIntervalSince1970: 150))
+        XCTAssertNil(deadline("low", now: 150))
+        for state in ["locked", "offline", "stale", "authRequired", "ended"] {
+            XCTAssertNil(deadline(state))
+        }
+    }
+
     func testExplicitWidgetChoicesOverrideDefaultsAndDeduplicate() {
         XCTAssertEqual(WidgetSelectionPolicy.resolve(configured: [], defaults: ["first", "second"]), ["first", "second"])
         XCTAssertEqual(WidgetSelectionPolicy.resolve(configured: ["third"], defaults: ["first", "second"]), ["third"])

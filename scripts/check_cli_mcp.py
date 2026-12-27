@@ -22,7 +22,10 @@ with tempfile.TemporaryDirectory(prefix='qi-cli-') as raw:
     account_list = run('quota', 'list', '--provider', 'codex', '--account', 'account_demo')
     assert account_list.returncode == 0, account_list.stderr
     assert [w['accountId'] for w in json.loads(account_list.stdout)['windows']] == ['account_demo']
-    assert json.loads(account_list.stdout)['windows'][0]['accountAlias']
+    cli_window = json.loads(account_list.stdout)['windows'][0]
+    assert cli_window['accountAlias']
+    assert cli_window['displayName'] and cli_window['displayName'] != cli_window['quotaKey']
+    assert cli_window['durationSeconds'] == json.loads(target.read_bytes())['windows'][0]['window']['durationSeconds']
     assert run('quota', 'list', '--account').returncode == 2
     assert json.loads(run('quota', 'list', '--account', 'nobody').stdout)['windows'] == []
     snapshot = json.loads(target.read_bytes())
@@ -80,6 +83,9 @@ with tempfile.TemporaryDirectory(prefix='qi-cli-') as raw:
             assert response.get('isError') is not True, response
             responses[identifier] = json.loads(response['content'][0]['text'])
             assert responses[identifier]['schemaVersion'] == '1.0.0'
+        for projected in [retained, responses[6], responses[7]['window'], responses[10]['windows'][0]]:
+            assert projected['durationSeconds'] == cli_window['durationSeconds']
+            assert projected['displayName'] == cli_window['displayName']
         assert [(w['accountId'], w['accountAlias']) for w in responses[10]['windows']] == [('account_demo', '个人账户')]
         send({'jsonrpc':'2.0','id':11,'method':'tools/call','params':{'name':'quota_list','arguments':{'accountId': 'account_demo', 'extra': 1}}})
         assert receive(11)['result']['isError'] is True

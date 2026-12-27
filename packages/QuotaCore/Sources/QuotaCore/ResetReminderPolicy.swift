@@ -2,9 +2,11 @@ import Foundation
 import CryptoKit
 
 public struct ResetReminderSettings: Codable, Equatable, Sendable {
-    public static let leadChoices = [5, 15, 30, 60]
+    public static let leadChoices = [0, 5, 15, 30, 60]
     public var enabled: Bool
     public var leadMinutes: Int
+    public var excludedProviderIDs: Set<String>?
+    public func includes(_ providerID: String) -> Bool { excludedProviderIDs?.contains(providerID) != true }
     public init(enabled: Bool = false, leadMinutes: Int = 15) {
         self.enabled = enabled
         self.leadMinutes = Self.leadChoices.contains(leadMinutes) ? leadMinutes : 15
@@ -17,7 +19,7 @@ public struct ResetReminderSettings: Codable, Equatable, Sendable {
 public struct ResetReminderRequest: Equatable, Sendable {
     public let id, cycleID, accountKey, windowKey: String
     public let resetsAt, fireAt, observedAt: Date
-    public let providerName, accountAlias, windowName: String
+    public let providerID, providerName, accountAlias, windowName: String
     public var title: String { L("resetReminder.notification.title", providerName) }
     public var body: String {
         L("resetReminder.notification.body", accountAlias, windowName,
@@ -48,7 +50,7 @@ public enum ResetReminderPolicy {
     public static func requests(snapshot: Snapshot, settings: ResetReminderSettings, now: Date, clockOffset: TimeInterval = 0) -> [ResetReminderRequest] {
         guard settings.enabled, settings.isValid, abs(clockOffset) <= 120 else { return [] }
         return snapshot.windows.compactMap { q -> ResetReminderRequest? in
-            guard q.fetchOutcome == .ok, q.quality == .reported, q.availability == .available,
+            guard settings.includes(q.providerId), q.fetchOutcome == .ok, q.quality == .reported, q.availability == .available,
                   !q.isResetCardWindow, !q.isConsumptionMetric,
                   let observed = q.observedAt.flatMap(QuotaRules.date), observed <= now.addingTimeInterval(120),
                   let stale = q.staleAt.flatMap(QuotaRules.date), stale > now,
@@ -60,7 +62,7 @@ public enum ResetReminderPolicy {
             return ResetReminderRequest(id: prefix + digest(identity + [String(settings.leadMinutes)]),
                 cycleID: digest(identity), accountKey: accountKey(providerID: q.providerId, accountID: q.accountId),
                 windowKey: windowKey(snapshot: snapshot, window: q), resetsAt: reset, fireAt: fire, observedAt: observed,
-                providerName: ProviderCatalog.identity(for: q.providerId).displayName,
+                providerID: q.providerId, providerName: ProviderCatalog.identity(for: q.providerId).displayName,
                 accountAlias: q.accountAlias, windowName: q.shortDisplayName)
         }.sorted { $0.fireAt == $1.fireAt ? $0.id < $1.id : $0.fireAt < $1.fireAt }
     }

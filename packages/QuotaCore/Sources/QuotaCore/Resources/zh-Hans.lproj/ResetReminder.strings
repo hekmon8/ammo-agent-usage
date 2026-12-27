@@ -1,5 +1,7 @@
 "resetReminder.toggle" = "此设备额度重置提醒";
-"resetReminder.lead" = "重置前提醒";
+"resetReminder.lead" = "提醒时间";
+"resetReminder.atReset" = "重置时";
+"resetReminder.providers" = "供应商";
 "resetReminder.minutes" = "%d 分钟";
 "resetReminder.off" = "额度重置提醒已关闭。";
 "resetReminder.waiting" = "等待新鲜的额度观测。";
