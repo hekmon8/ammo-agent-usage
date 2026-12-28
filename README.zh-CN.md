@@ -77,6 +77,7 @@ Mac 和 iPhone 总览分别展示预付余额、账期支出、免费额度和�
 配合更新后的加密 Worker，已配对 iPhone 可以显示同一台 Mac 的汇总。
 未知数据保留为未知；本机日志的部分覆盖不等于供应商账单。
 计数、隐私、兼容性和限制见[Token 用量说明](docs/18-token-usage.md)。
+如果 Claude Code 的用量突然升高，可参考[排查步骤](docs/18-token-usage.md#inspecting-high-claude-code-token-usage)。
 
 ## 同步与可选服务
 

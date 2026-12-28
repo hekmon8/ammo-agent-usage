@@ -121,3 +121,4 @@ view day / Monday-based week / month totals, and preview or export a private
 thermal-paper receipt. With the updated encrypted Worker, the paired iPhone shows
 the same single-Mac aggregate. Unknown sources stay unknown; this is partial local
 coverage, not billing. See [counting, privacy, compatibility and limits](docs/18-token-usage.md).
+To investigate a spike, see [Inspecting high Claude Code token usage](docs/18-token-usage.md#inspecting-high-claude-code-token-usage).

@@ -7,7 +7,8 @@ or sums snapshots from different Macs.
 
 ## Enable and use
 
-Open **Usage** in the Mac sidebar and explicitly enable local-log analysis. This
+Open **Usage** in the Mac sidebar, select **Usage settings**, then turn on
+**Track usage on this Mac**. Return to **Usage** to review the results. This
 consent is separate from connecting a quota provider. Standard sources are
 `~/.claude/projects` (also `~/.config/claude/projects`) and
 `~/.codex/sessions` / `~/.codex/archived_sessions`. Launch-time
@@ -25,11 +26,33 @@ Day, Monday–Sunday natural week, calendar month and trailing seven calendar da
 are distinct choices. Boundaries use Gregorian calendar arithmetic in the chosen
 timezone, including daylight-saving transitions. The current period is partial.
 
+## Inspecting high Claude Code token usage
+
+1. On the Mac **Usage** page, check Claude Code under **What is counted** and
+   confirm the time zone below the date range. Review any
+   [gaps in scan coverage](29-local-token-coverage-cost.md#diagnosis-and-coverage)
+   before comparing days.
+2. In **Week** or **Month**, look for a tall bar. The chart combines all tools.
+   Switch to **Day** and use the arrows to reach that date.
+3. Select **Claude Code** and compare **Non-cached input** (`input`),
+   **Output** (`output`), **Cache read** (`cache_read`) and **Cache write**
+   (`cache_creation`) with a day of similar work.
+
+Each turn that reuses a long cached context adds to `cache_read`. That can
+raise the total even when you type very little. Ammo counts distinct messages
+separately and merges copies with the same `message.id` across files.
+
+Ammo cannot attribute a spike to a prompt, file, broad search, model choice
+within a session or subagent loop. Check Claude Code or your local logs for
+those details. Try narrowing file reads or searches and compare similar tasks.
+The CLI and MCP expose quota snapshots but omit locally recorded token usage.
+Local totals cannot tell you what Anthropic billed you or why you hit a limit.
+
 ## Counting contract
 
-- Claude Code: assistant `message.usage` only; deduplicate globally by the provider
-  message ID, even when `requestId` is absent. Streaming/final representations
-  replace per-category counters, and retain the earliest observation date. Input,
+- Claude Code: assistant `message.usage` only. For each `message.id` across all
+  files, even without a `requestId`, keep the earliest timestamp and the maximum
+  value of each counter across streaming updates and duplicate records. Input,
   cache-read, cache-creation and output are disjoint Anthropic fields.
 - Codex: `event_msg/token_count/info.total_token_usage` only, after `session_meta`.
   Positive differences of cumulative counters count once; unchanged notifications
@@ -62,7 +85,7 @@ source panel includes scan and latest-event timestamps. A successfully readable
 source with no records in the chosen period can show zero recorded tokens; a
 missing source, all-unavailable range, or range outside retention shows unknown.
 Local log deletion, unsupported schemas, tools on another device and hosted
-sessions are outside coverage. Enumeration is bounded to 50,000 entries, files to 10,000 and reads to 512 MiB per source,
+sessions are outside coverage. Enumeration is bounded to 50,000 entries, files to 10,000 and reads to 8 GiB per source,
 lines to 2 MiB, and ephemeral distinct usage records to 200,000 per scan. Skipped
 content is reported as partial coverage. No transcript/project text, request IDs
 or session IDs are persisted in aggregate output.
