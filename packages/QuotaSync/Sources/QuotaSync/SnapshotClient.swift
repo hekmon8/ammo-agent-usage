@@ -4,17 +4,19 @@ import QuotaCore
 
 public enum TransportError: Error { case endpoint, rejected(Int), oversized, malformed, unavailable }
 struct SyncRateLimit: Error {
-    let retryAt: Date
+    let delay: Duration
 
     init(response: HTTPURLResponse, receivedAt: Date = Date()) {
-        // Lite uses one-minute buckets and currently omits Retry-After.
-        let fallback = receivedAt.addingTimeInterval(60)
+        // Lite uses one-minute buckets. Never let a malformed server clock
+        // or an excessive delay suppress live updates for more than 15 minutes.
+        let fallback = Duration.seconds(60)
         guard let value = response.value(forHTTPHeaderField: "Retry-After") else {
-            retryAt = fallback
+            delay = fallback
             return
         }
-        if let seconds = UInt32(value), seconds > 0 {
-            retryAt = receivedAt.addingTimeInterval(Double(seconds))
+        if !value.isEmpty, value.utf8.allSatisfy({ (48...57).contains($0) }) {
+            let seconds = UInt64(value) ?? UInt64.max
+            delay = seconds > 0 ? .seconds(min(seconds, 900)) : fallback
             return
         }
         let formatter = DateFormatter()
@@ -22,8 +24,8 @@ struct SyncRateLimit: Error {
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
         if let date = formatter.date(from: value), date > receivedAt {
-            retryAt = date
-        } else { retryAt = fallback }
+            delay = .seconds(min(date.timeIntervalSince(receivedAt), 900))
+        } else { delay = fallback }
     }
 }
 

@@ -170,15 +170,20 @@ public actor LiveProjectionClient {
     private let token: String
     private var enabled = false
     private var acknowledged: [String: LiveQuotaProjection] = [:]
-    private var retryAt = Date.distantPast
+    private var latestSeen: [String: Int64] = [:]
+    private let monotonicNow: @Sendable () -> ContinuousClock.Instant
+    private var retryAt: ContinuousClock.Instant?
     private var active: (id: UUID, task: Task<LiveProjectionResult, Never>)?
 
     public init(credentials: WriterCredentials) throws {
-        transport = try SyncTransport(baseURL: credentials.endpoint); token = credentials.token
+        self.init(transport: try SyncTransport(baseURL: credentials.endpoint), token: credentials.token)
     }
 
-    init(transport: SyncTransport, token: String) {
-        self.transport = transport; self.token = token
+    init(transport: SyncTransport, token: String,
+         monotonicNow: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) {
+        self.transport = transport
+        self.token = token
+        self.monotonicNow = monotonicNow
     }
 
     public func setConsent(_ allowed: Bool) {
@@ -211,25 +216,28 @@ public actor LiveProjectionClient {
         for window in snapshot.windows {
             guard enabled, !Task.isCancelled else { break }
             guard let projection = LiveQuotaProjection(window: window, sequence: snapshot.sourceSequence, now: now) else { continue }
+            // A skipped sequence fences older snapshots, but may still need
+            // publication if its time-dependent display state changes.
+            guard projection.sequence >= (latestSeen[window.id] ?? 0) else { continue }
+            latestSeen[window.id] = projection.sequence
             if var previous = acknowledged[window.id] {
                 guard projection.sequence > previous.sequence else { continue }
-                // A pass for another provider advances the snapshot sequence only.
                 previous.sequence = projection.sequence
-                if previous == projection {
-                    acknowledged[window.id] = projection
-                    continue
-                }
+                if previous == projection { continue }
             }
-            guard now >= retryAt else { failed += 1; continue }
+            if let retryAt, monotonicNow() < retryAt { failed += 1; continue }
             do {
                 let body = try JSONEncoder().encode(projection)
                 guard body.count <= 1024 else { throw SyncError.configuration }
+                // A lost response can hide a successful write. Only a new ACK
+                // can establish which content is safe to skip.
+                acknowledged[window.id] = nil
                 let (data, _) = try await transport.request(path: "/v1/live-projections", method: "PUT", token: token, body: body)
                 try requireLiveAcknowledgement(data)
                 acknowledged[window.id] = projection
                 accepted += 1
             } catch let limit as SyncRateLimit {
-                retryAt = limit.retryAt
+                retryAt = monotonicNow().advanced(by: limit.delay)
                 failed += 1
             } catch { failed += 1 }
         }
