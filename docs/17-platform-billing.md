@@ -20,7 +20,9 @@ only normalized metrics and opaque account identifiers.
 | Replit Enterprise | Enterprise Admin API `rpl_…` key with `read:*` | Current-period `totalCostUsd` | Gross ledger cost before credits, discounts and adjustments; personal/Core/Pro balances unsupported |
 
 Cloudflare has no documented period end in this response, so Ammo displays its
-reported start without inventing a reset time. Vercel and Replit retain explicit
+reported start without inventing a reset time. At rollover, Ammo sums the latest
+period only if every older charge ended by its start. Overlapping or ambiguous
+periods remain unavailable. Vercel and Replit retain explicit
 period boundaries. Empty/malformed/mixed-currency or mismatched-account data is
 unavailable; it never becomes a zero bill. A reported zero cost remains a valid
 money metric. HTTP 401 means authentication is required; 403 means permission is

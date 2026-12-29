@@ -7,6 +7,7 @@ enum CloudflareUsageReader {
     private struct Envelope: Decodable {
         struct Row: Decodable {
             let BillingAccountId, BillingCurrency, BillingPeriodStart: String
+            let ChargePeriodEnd: String?
             let ContractedCost: Decimal
         }
         let success: Bool
@@ -27,15 +28,24 @@ enum CloudflareUsageReader {
         let envelope = try NativeHTTP.decode(Envelope.self, from: data)
         guard envelope.success else { throw ProviderFailure.parseChanged }
         guard let first = envelope.result.first else { throw ProviderFailure.unsupported }
-        guard let start = QuotaRules.date(first.BillingPeriodStart), start <= now,
-              first.BillingCurrency.range(of: "^[A-Z]{3}$", options: .regularExpression) != nil else { throw ProviderFailure.parseChanged }
-        var sum = Decimal.zero
-        for row in envelope.result {
-            // Never aggregate another account, currency or subscription cycle.
+        guard first.BillingCurrency.range(of: "^[A-Z]{3}$", options: .regularExpression) != nil else { throw ProviderFailure.parseChanged }
+        let rows = try envelope.result.map { row in
             guard row.BillingAccountId.lowercased() == accountID.lowercased(),
                   row.BillingCurrency == first.BillingCurrency,
-                  QuotaRules.date(row.BillingPeriodStart) == start,
+                  let start = QuotaRules.date(row.BillingPeriodStart), start <= now,
                   !row.ContractedCost.isNaN, row.ContractedCost >= 0 else { throw ProviderFailure.parseChanged }
+            return (row, start)
+        }
+        guard let start = rows.map({ $0.1 }).max() else { throw ProviderFailure.unsupported }
+        var sum = Decimal.zero
+        for (row, period) in rows {
+            // At rollover v1 can include the previous cycle. Exclude only charges
+            // proven to have ended before the current cycle, regardless of row order.
+            if period < start {
+                guard let end = row.ChargePeriodEnd.flatMap(QuotaRules.date),
+                      end > period, end <= start else { throw ProviderFailure.parseChanged }
+                continue
+            }
             sum += row.ContractedCost
         }
         let used = NSDecimalNumber(decimal: sum).doubleValue
