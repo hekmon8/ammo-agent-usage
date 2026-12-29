@@ -3,6 +3,32 @@ import CryptoKit
 import QuotaCore
 
 public enum TransportError: Error { case endpoint, rejected(Int), oversized, malformed, unavailable }
+struct SyncRateLimit: Error {
+    let delay: Duration
+
+    init(response: HTTPURLResponse, receivedAt: Date = Date()) {
+        // Lite uses one-minute buckets. Never let a malformed server clock
+        // or an excessive delay suppress live updates for more than 15 minutes.
+        let fallback = Duration.seconds(60)
+        guard let value = response.value(forHTTPHeaderField: "Retry-After") else {
+            delay = fallback
+            return
+        }
+        if !value.isEmpty, value.utf8.allSatisfy({ (48...57).contains($0) }) {
+            let seconds = UInt64(value) ?? UInt64.max
+            delay = seconds > 0 ? .seconds(min(seconds, 900)) : fallback
+            return
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        if let date = formatter.date(from: value), date > receivedAt {
+            delay = .seconds(min(date.timeIntervalSince(receivedAt), 900))
+        } else { delay = fallback }
+    }
+}
+
 private final class NoRedirect: NSObject, URLSessionTaskDelegate, Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest) async -> URLRequest? { nil }
 }
@@ -28,13 +54,23 @@ public struct SyncTransport: Sendable {
         request.setValue(bootstrap ? token : "Bearer " + token, forHTTPHeaderField: bootstrap ? "X-Bootstrap-Token" : "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let etag { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
-        if let responder { return try await responder(request) }
+        func checkProjectionLimit(_ response: HTTPURLResponse) throws {
+            if path == "/v1/live-projections", response.statusCode == 429 {
+                throw SyncRateLimit(response: response)
+            }
+        }
+        if let responder {
+            let (data, response) = try await responder(request)
+            try checkProjectionLimit(response)
+            return (data, response)
+        }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil; configuration.urlCache = nil; configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         let session = URLSession(configuration: configuration, delegate: NoRedirect(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else { throw TransportError.malformed }
+        try checkProjectionLimit(http)
         // A sealed 128 KiB snapshot arrives as ~176 KB of envelope JSON.
         guard http.expectedContentLength <= 262_144 else { throw TransportError.oversized }
         var data = Data()

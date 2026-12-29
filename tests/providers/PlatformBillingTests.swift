@@ -61,6 +61,20 @@ final class PlatformBillingTests: XCTestCase {
         XCTAssertThrowsError(try CloudflareUsageReader.parse(mixed, accountID: account, now: now))
         XCTAssertThrowsError(try CloudflareUsageReader.parse(Data(#"{"success":true,"result":[]}"#.utf8), accountID: account, now: now))
     }
+    func testCloudflareRolloverIgnoresOnlyCompletedPriorCharges() throws {
+        let account = String(repeating: "a", count: 32)
+        let current = cfRow("2", period: "2026-09-05T00:00:00Z")
+        func parse(_ end: String, accountID: String = String(repeating: "a", count: 32)) throws -> NativeUsage {
+            let previous = cfRow("9", account: accountID).dropLast() + #","ChargePeriodEnd":"\#(end)"}"#
+            let data = Data((#"{"success":true,"result":["# + previous + "," + current + "," + previous + "]}").utf8)
+            return try CloudflareUsageReader.parse(data, accountID: account, now: now)
+        }
+        let usage = try parse("2026-09-05T00:00:00Z")
+        XCTAssertEqual(usage.cost?.used, 2)
+        XCTAssertEqual(usage.cost?.startsAt, QuotaRules.date("2026-09-05T00:00:00Z"))
+        XCTAssertThrowsError(try parse("2026-09-05T00:00:01Z"))
+        XCTAssertThrowsError(try parse("2026-09-04T00:00:00Z", accountID: String(repeating: "b", count: 32)))
+    }
     func testReplitGrossCostRetainsServerPeriodAndNoBalance() throws {
         let data = Data(#"{"data":{"interval":{"startTime":"2026-09-10T00:00:00Z","endTime":"2026-10-10T00:00:00Z"},"currency":"USD","totalCostUsd":12.4}}"#.utf8)
         let usage = try ReplitUsageReader.parse(data, apiKey: "rpl_synthetic", now: now)
